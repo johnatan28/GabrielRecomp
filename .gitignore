@@ -1,0 +1,18 @@
+# Arquivos do jogo (nunca commitar)
+game/*
+!game/README.md
+*.iso
+*.xiso
+*.xbe
+assets/
+
+# Toolkits clonados / código gerado / builds
+tools/XboxXBERecomp/
+tools/xboxrecomp/
+generated/
+build*/
+out/
+*.dll
+*.exe
+*.pdb
+CrashDumps/
