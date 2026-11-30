@@ -115,7 +115,7 @@ index 87788ed..2a9aa62 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..7237bc2 100644
+index 57e8f8e..a5ccdbd 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
@@ -138,10 +138,11 @@ index 57e8f8e..7237bc2 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1942,10 +1946,69 @@ static int ffp_flip_normals(void)
+@@ -1942,28 +1946,75 @@ static int ffp_flip_normals(void)
      return on;
  }
  
+-static int lit_color(uint32_t index, float out[4])
 +/* Fixed-function vertex blending (SET_SKIN_MODE 0x0328), as xemu's
 + * vsh-ff.c append_skinning_code: the eye-space position (and normal) is a
 + * weighted sum over model-view matrices 0..count-1 (0x0480 + 0x40 * k).
@@ -202,47 +203,181 @@ index 57e8f8e..7237bc2 100644
 +    }
 +}
 +
- static int lit_color(uint32_t index, float out[4])
++/* e/n: the vertex's eye-space position and unit normal (ffp_vertex). */
++static int lit_color(uint32_t index, const float e[4], const float n_in[3], float out[4])
  {
 -    const float *mv = (const float *)&s_reg[0x0480 / 4];
 -    float pos[4], nrm[4], vc[4], e[3], n[3], len;
-+    float pos[4], nrm[4], vc[4], e[4], n[3], len;
++    float vc[4], n[3];
      uint32_t mask = s_reg[0x03BC / 4], colmat = s_reg[0x0298 / 4];
      int i, have_vc;
  
-@@ -1956,12 +2019,8 @@ static int lit_color(uint32_t index, float out[4])
-         return 0;
+-    if (!s_reg[0x0314 / 4] || !s_gpu.attr[2].size)
+-        return 0;
+-    if (!fetch_attr(&s_gpu.attr[0], index, pos)
+-     || !fetch_attr(&s_gpu.attr[2], index, nrm))
+-        return 0;
      have_vc = fetch_attr(color_attr(), index, vc);
- 
+-
 -    for (i = 0; i < 3; i++) {
 -        e[i] = mv[4 * i] * pos[0] + mv[4 * i + 1] * pos[1]
 -             + mv[4 * i + 2] * pos[2] + mv[4 * i + 3];
 -        n[i] = mv[4 * i] * nrm[0] + mv[4 * i + 1] * nrm[1]
 -             + mv[4 * i + 2] * nrm[2];
 -    }
-+    pos[3] = 1.0f;
-+    ffp_eye(index, pos, nrm, e, n);
-     len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-     if (len > 1e-8f) { n[0] /= len; n[1] /= len; n[2] /= len; }
+-    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+-    if (len > 1e-8f) { n[0] /= len; n[1] /= len; n[2] /= len; }
++    n[0] = n_in[0]; n[1] = n_in[1]; n[2] = n_in[2];
      /* Optional (RECOMP_FFP_FLIP_NORMALS): light the side the viewer sees.
-@@ -2032,9 +2091,26 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+      * Some meshes carry normals that face away from the camera (X-Men
+      * Legends' streets and sidewalks: authentic file data, drawn with culling
+@@ -2022,19 +2073,153 @@ static int lit_color(uint32_t index, float out[4])
+     return 1;
+ }
+ 
++/* Fixed-function texture-coordinate generation and texture matrices, as
++ * xemu's vsh-ff.c: per stage and per component (S,T,R,Q) SET_TEXGEN_*
++ * (0x03C0 + 16*stage + 4*comp) selects the attribute itself (0), eye-linear
++ * (dot of TEXGEN_PLANE with the eye position), object-linear (with the
++ * object position), sphere map, normal map or reflection map; then, if
++ * SET_TEXTURE_MATRIX_ENABLE (0x0420 + 4*stage), the stage's texture matrix
++ * (0x06C0 + 0x40*stage) applies, same row convention as the composite.
++ * Without this, environment-mapped and projected textures sampled the
++ * mesh's static coordinates (or none at all). */
++#define FFP_TEXGEN_EYE_LINEAR    0x2400
++#define FFP_TEXGEN_OBJECT_LINEAR 0x2401
++#define FFP_TEXGEN_SPHERE_MAP    0x2402
++#define FFP_TEXGEN_NORMAL_MAP    0x8511
++#define FFP_TEXGEN_REFLECTION    0x8512
++
++static uint32_t s_texgen_stats[8];
++
++static void ffp_texcoords(const float in[4], const float e[4], const float n[3],
++                          Nv2aVshOutput *out)
++{
++    float r[3] = { 0, 0, 0 }, sm = 0.0f;
++    int have_eye = 0;
++    uint32_t st, j, k;
++    static int off = -1;
++
++    if (off < 0) off = getenv("RECOMP_FFP_NO_TEXGEN") != NULL;
++    if (off)
++        return;
++
++    for (st = 0; st < 4; st++) {
++        float *t = out->tex[st];
++        int gen_any = 0;
++        /* A stage the shader program leaves off (mode 0) never reads its
++         * coordinates: skip the work. */
++        if (s_gpu.rc_seen && st > 0 && ((s_gpu.rc.stage_program >> (5 * st)) & 0x1F) == 0)
++            continue;
++        for (j = 0; j < 4; j++) {
++            uint32_t gen = s_reg[(0x03C0 + 16 * st + 4 * j) / 4];
++            const float *plane = (const float *)&s_reg[(0x0840 + 0x40 * st + 0x10 * j) / 4];
++            if (!gen)
++                continue;
++            gen_any = 1;
++            if (!have_eye) {
++                float ul, u[3], d;
++                ul = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
++                for (k = 0; k < 3; k++) u[k] = ul > 1e-8f ? e[k] / ul : 0.0f;
++                d = u[0] * n[0] + u[1] * n[1] + u[2] * n[2];
++                for (k = 0; k < 3; k++) r[k] = u[k] - 2.0f * d * n[k];
++                sm = sqrtf(r[0] * r[0] + r[1] * r[1] + (r[2] + 1.0f) * (r[2] + 1.0f));
++                sm = sm > 1e-8f ? 1.0f / (2.0f * sm) : 0.0f;
++                have_eye = 1;
++            }
++            switch (gen) {
++            case FFP_TEXGEN_EYE_LINEAR:
++                t[j] = plane[0] * e[0] + plane[1] * e[1] + plane[2] * e[2] + plane[3] * e[3];
++                s_texgen_stats[0]++;
++                break;
++            case FFP_TEXGEN_OBJECT_LINEAR:
++                t[j] = plane[0] * in[0] + plane[1] * in[1] + plane[2] * in[2] + plane[3] * in[3];
++                s_texgen_stats[1]++;
++                break;
++            case FFP_TEXGEN_SPHERE_MAP:
++                if (j < 2) t[j] = r[j] * sm + 0.5f;
++                s_texgen_stats[2]++;
++                break;
++            case FFP_TEXGEN_NORMAL_MAP:
++                if (j < 3) t[j] = n[j];
++                s_texgen_stats[3]++;
++                break;
++            case FFP_TEXGEN_REFLECTION:
++                if (j < 3) t[j] = r[j];
++                s_texgen_stats[4]++;
++                break;
++            default:
++                s_texgen_stats[5]++;
++                break;
++            }
++        }
++        (void)gen_any;
++        if (s_reg[(0x0420 + 4 * st) / 4]) {
++            const float *tm = (const float *)&s_reg[(0x06C0 + 0x40 * st) / 4];
++            float v[4];
++            memcpy(v, t, sizeof v);
++            for (k = 0; k < 4; k++)
++                t[k] = tm[4 * k] * v[0] + tm[4 * k + 1] * v[1] + tm[4 * k + 2] * v[2] + tm[4 * k + 3] * v[3];
++            s_texgen_stats[6]++;
++        }
++    }
++    s_texgen_stats[7]++;
++    {
++        static int stats = -1;
++        if (stats < 0) stats = getenv("RECOMP_FFP_TEXGEN_STATS") != NULL;
++        if (stats && (s_texgen_stats[7] & 0xFFFFF) == 0) {
++            const float *mv = (const float *)&s_reg[0x0480 / 4], *iv = (const float *)&s_reg[0x0580 / 4];
++            fprintf(stderr, "[FFP] texgen per 1M verts: eye %u obj %u sphere %u normal %u refl %u other %u texmat %u"
++                            " | MV0 r0 %g %g %g r1 %g %g %g | INV0 r0 %g %g %g r1 %g %g %g\n",
++                    s_texgen_stats[0], s_texgen_stats[1], s_texgen_stats[2], s_texgen_stats[3],
++                    s_texgen_stats[4], s_texgen_stats[5], s_texgen_stats[6],
++                    mv[0], mv[1], mv[2], mv[4], mv[5], mv[6], iv[0], iv[1], iv[2], iv[4], iv[5], iv[6]);
++            memset(s_texgen_stats, 0, sizeof s_texgen_stats);
++        }
++    }
++}
++
+ /* One fixed-function vertex, in the shape a vertex program produces. */
+ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+ {
+     const float *m = s_gpu.composite, *off = nv2a_vsh_constant(59);
+-    float in[4], clip[4], c[4], w;
++    float in[4], clip[4], c[4], w, e[4] = { 0, 0, 0, 1 }, n[3] = { 0, 0, 1 }, nrm[4];
+     uint32_t st;
+-    int i;
++    int i, mix, skinned, lit, texgen = 0, have_n = 0;
  
      if (!fetch_attr(&s_gpu.attr[0], index, in))
          return 0;
 -    for (i = 0; i < 4; i++)
 -        clip[i] = m[4 * i] * in[0] + m[4 * i + 1] * in[1]
 -                + m[4 * i + 2] * in[2] + m[4 * i + 3] * in[3];
++    /* Eye-space position and normal, once per vertex, for whatever needs
++     * them: skinning, lighting, fog, texture-coordinate generation. */
++    skinned = ffp_skin_count(&mix);
++    lit = s_reg[0x0314 / 4] && s_gpu.attr[2].size;
++    for (st = 0; st < 16 && !texgen; st++)
++        texgen = s_reg[0x03C0 / 4 + st] != 0;
++    if (skinned || lit || s_gpu.fog_enable || texgen) {
++        have_n = (lit || texgen) && s_gpu.attr[2].size && fetch_attr(&s_gpu.attr[2], index, nrm);
++        ffp_eye(index, in, have_n ? nrm : NULL, e, n);
++        if (have_n) {
++            float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
++            if (len > 1e-8f) { n[0] /= len; n[1] /= len; n[2] /= len; }
++        } else {
++            n[0] = 0.0f; n[1] = 0.0f; n[2] = 1.0f;
++        }
++    }
 +    {
-+        int mix;
-+        if (ffp_skin_count(&mix)) {
++        if (skinned) {
 +            /* Skinned: blend in eye space, then the composite matrix --
 +             * which, with skinning on, XDK D3D loads with projection x
 +             * viewport only (xemu vsh-ff.c: "if skinning is off the
 +             * composite matrix already includes the MV matrix"). The
 +             * PROJECTION register 0x0440 is never written by this title. */
 +            const float *p = m;
-+            float e[4];
-+            ffp_eye(index, in, NULL, e, NULL);
 +            for (i = 0; i < 4; i++)
 +                clip[i] = p[4 * i] * e[0] + p[4 * i + 1] * e[1]
 +                        + p[4 * i + 2] * e[2] + p[4 * i + 3] * e[3];
@@ -255,7 +390,12 @@ index 57e8f8e..7237bc2 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2053,10 +2129,45 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2234,50 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+     out->pos[2] = clip[2] / w + off[2];
+     out->pos[3] = w;
+ 
+-    if (!lit_color(index, c) && !fetch_attr(color_attr(), index, c))
++    if (!(lit && have_n && lit_color(index, e, n, c)) && !fetch_attr(color_attr(), index, c))
          c[0] = c[1] = c[2] = c[3] = 1.0f;
      for (i = 0; i < 4; i++)
          out->d0[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
@@ -268,6 +408,8 @@ index 57e8f8e..7237bc2 100644
      fetch_attr(texcoord_attr(), index, out->tex[0]);
      for (st = 1; st < 4; st++)
          fetch_attr(&s_gpu.attr[9 + st], index, out->tex[st]);
++    if (texgen || s_reg[0x0420 / 4] || s_reg[0x0424 / 4] || s_reg[0x0428 / 4] || s_reg[0x042C / 4])
++        ffp_texcoords(in, e, n, out);
 +
 +    /* The fog coordinate, as the fixed-function pipeline generates it
 +     * (SET_FOG_GEN_MODE, xemu vsh-ff.c): distance from the eye, distance
@@ -276,8 +418,7 @@ index 57e8f8e..7237bc2 100644
 +     * fixed-function batch, i.e. most of a lit 3D scene. */
 +    if (s_gpu.fog_enable) {
 +        const float *plane = nv2a_vsh_constant(57);
-+        float e[4], d = 0.0f, a[4];
-+        ffp_eye(index, in, NULL, e, NULL);
++        float d = 0.0f, a[4];
 +        switch (s_reg[0x02A0 / 4]) {               /* SET_FOG_GEN_MODE */
 +        case 0:                                     /* SPEC_ALPHA */
 +            if (fetch_attr(&s_gpu.attr[4], index, a))
@@ -301,7 +442,7 @@ index 57e8f8e..7237bc2 100644
      return 1;
  }
  
-@@ -2162,6 +2273,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2383,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -315,7 +456,7 @@ index 57e8f8e..7237bc2 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2306,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2416,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -350,7 +491,7 @@ index 57e8f8e..7237bc2 100644
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2342,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2452,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -402,7 +543,7 @@ index 57e8f8e..7237bc2 100644
      note_drawn();
  }
  
-@@ -3341,9 +3496,38 @@ static void raster_batch_program(void)
+@@ -3341,9 +3606,38 @@ static void raster_batch_program(void)
  
      if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
          return;
@@ -444,7 +585,7 @@ index 57e8f8e..7237bc2 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +3791,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +3901,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -461,7 +602,7 @@ index 57e8f8e..7237bc2 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3667,6 +3861,19 @@ static void draw_primitive(void)
+@@ -3667,6 +3971,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -481,7 +622,7 @@ index 57e8f8e..7237bc2 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +3908,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4018,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -495,7 +636,7 @@ index 57e8f8e..7237bc2 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +4681,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +4791,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval

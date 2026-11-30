@@ -271,3 +271,18 @@ Also checked: the pause menu's greyscale backdrop + dark panel under the GPU com
 real effect (the CPU path had missed it), not a regression.
 Diagnostics added: `RECOMP_FRAME_TRACE_FLIPS=n` (trace n flips; this title flips twice a frame).
 Not done: skinned normals use the model-view rows rather than the inverse model-view matrices.
+
+## Fixed-function texgen + texture matrices; one eye transform per vertex — 2026-11-30
+
+`ffp_texcoords` (toolkit patch) implements SET_TEXGEN_S/T/R/Q (0x03C0 + 16·stage + 4·comp: eye-linear,
+object-linear, sphere map, normal map, reflection map; planes at 0x0840 + 0x40·stage + 0x10·comp) and
+SET_TEXTURE_MATRIX_ENABLE (0x0420) / TEXTURE_MATRIX (0x06C0 + 0x40·stage), as xemu vsh-ff.c.
+`RECOMP_FFP_TEXGEN_STATS=1` counts the modes: Notre Dame uses only NORMAL_MAP (~1.6 comps/vertex) and
+some texture matrices, on stage 1 — which the combiners there don't read, so no visible change yet;
+`RECOMP_FFP_NO_TEXGEN=1` turns it off for A/B. Stages the shader program leaves off are skipped.
+Inverse model-view (0x0580) = model-view up to scale here, so normals via model-view rows stay.
+
+Profile (`logs/prof47.txt`) then showed `ffp_eye` + `ffp_texcoords` at ~17% of the executor: the
+eye-space position was computed up to four times per vertex (skin, lighting, fog, texgen). It is now
+computed once in `ffp_vertex` and handed to `lit_color`/fog/texgen. Gameplay at 1x: ~25.5 -> ~31.5 fps
+(the skinned characters added work since boot37's ~33).
