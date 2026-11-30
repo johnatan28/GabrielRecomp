@@ -48,7 +48,7 @@ index 87788ed..5554c9b 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..2ab8fa4 100644
+index 57e8f8e..e266844 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
@@ -62,7 +62,63 @@ index 57e8f8e..2ab8fa4 100644
  /* Unhandled methods, ranked. The interesting output is not that something was
   * skipped but which things dominate, because that is the order to implement
   * them in. */
-@@ -4469,7 +4473,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -3341,9 +3345,38 @@ static void raster_batch_program(void)
+ 
+     if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
+         return;
+-    for (i = 0; i < n; i++)
+-        if (!transform_vertex(s_gpu.idx[i], &s_xf[i]))
+-            return;                                    /* no program loaded */
++    /* Post-transform vertex cache, per batch. An indexed mesh names each
++     * vertex from several triangles (a regular triangle list up to six times),
++     * and transforming -- for fixed function, lighting -- every index again was
++     * most of the executor's time in a 3D scene. The output depends only on
++     * the index and on state that cannot change inside a batch, so a repeated
++     * index copies the first result. Indices past the table (DRAW_ARRAYS
++     * starts are 24-bit) are simply transformed. */
++    {
++        static uint32_t *stamp, *slot, gen;
++        if (!stamp) {
++            stamp = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *stamp);
++            slot = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *slot);
++        }
++        if (++gen == 0) {                              /* wrapped: forget all */
++            if (stamp)
++                memset(stamp, 0, NV_MAX_INDICES * sizeof *stamp);
++            gen = 1;
++        }
++        for (i = 0; i < n; i++) {
++            uint32_t ix = s_gpu.idx[i];
++            if (stamp && slot && ix < NV_MAX_INDICES) {
++                if (stamp[ix] == gen) {
++                    s_xf[i] = s_xf[slot[ix]];
++                    continue;
++                }
++                stamp[ix] = gen;
++                slot[ix] = i;
++            }
++            if (!transform_vertex(ix, &s_xf[i]))
++                return;                                /* no program loaded */
++        }
++    }
+     xf_set_viewport();
+     {
+         const VertexAttr *tc = texcoord_attr();
+@@ -3701,7 +3734,12 @@ static void draw_primitive(void)
+         }
+     }
+ 
+-    if (getenv("RECOMP_PB_EXEC_VERBOSE")) {
++    static int exec_verbose = -1;
++    /* Cached: uncached, this getenv (MSVC scans the environment with strchr)
++     * was 8% of the executor's time in a 3D scene -- it runs for every draw. */
++    if (exec_verbose < 0)
++        exec_verbose = getenv("RECOMP_PB_EXEC_VERBOSE") != NULL;
++    if (exec_verbose) {
+         static int shown;
+         if (shown++ < 6) {
+             fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
+@@ -4469,7 +4507,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -75,3 +131,30 @@ index 57e8f8e..2ab8fa4 100644
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
                  note_unhandled(method, param);   /* as before the hold */
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index 0f1c02e..818f1fd 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -1406,9 +1406,13 @@ static void framebuffer_probe_tick(void)
+ static void nv2a_ack_busy_bits(int flip_held)
+ {
+     volatile uint32_t *regs = (volatile uint32_t *)g_nv2a_memory;
++    int vbl_held;
+ 
+     if (!regs)
+         return;
++    /* Once per pass: it reads the host clock, and per register it was a
++     * tenth of the executor thread's samples. */
++    vbl_held = xbox_VblankAckHeld();
+     for (size_t i = 0; i < sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]); i++) {
+         volatile uint32_t *r =
+             (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
+@@ -1421,7 +1425,7 @@ static void nv2a_ack_busy_bits(int flip_held)
+          * vblank and the DPC's read of PMC_INTR_0 took the vblank away
+          * from the DPC: no ack, no count, and the title's present at
+          * vblank slipped a frame. */
+-        if (xbox_VblankAckHeld()) {
++        if (vbl_held) {
+             if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
+                 mask &= ~NV2A_ACK_PMC_INTR_PCRTC;
+             else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)

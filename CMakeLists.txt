@@ -103,6 +103,23 @@ if(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /bigobj)
 endif()
 
+# ── Profiling symbols (optional) ────────────────────────────────
+#
+# -DVH_PROFILE_SYMBOLS=ON writes a PDB next to the exe so scripts/prof.py can
+# name hot functions: full debug info for the toolkit and src/*.c, public
+# symbols only (link /DEBUG) for the 1.3M generated lines, which keeps the
+# build time close to a plain Release. Optimisation flags are unchanged.
+option(VH_PROFILE_SYMBOLS "Emit a PDB for sampling profiles" OFF)
+if(MSVC AND VH_PROFILE_SYMBOLS)
+    foreach(t xbox_kernel xbox_nv2a xbox_d3d8 xbox_apu xbox_dsound xbox_input)
+        if(TARGET ${t})
+            target_compile_options(${t} PRIVATE /Zi /FS)
+        endif()
+    endforeach()
+    set_source_files_properties(${GAME_SOURCES} PROPERTIES COMPILE_OPTIONS "/Zi;/FS")
+    target_link_options(${PROJECT_NAME} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()
+
 # ── Game-specific additions ─────────────────────────────────────
 #
 # Add any game-specific libraries, loaders, or custom renderers below.

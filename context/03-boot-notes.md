@@ -128,3 +128,33 @@ included. **~24 fps** steady in gameplay (CPU rasteriser 3–5 fps; null back en
 Known gaps: register combiners / stages 1–3 / fog are not in the `Nv2aBatch` interface (stage 0 ×
 diffuse only) — some models look darker than on hardware; the per-flip readback stalls the GPU
 (move presentation into the back end with its own swap chain → also enables resolution scaling).
+
+## Profiling — 2026-11-30: the executor, not the renderer, was the limit
+
+Build with `-DVH_PROFILE_SYMBOLS=ON` (PDB: full debug info for the toolkit and `src/`, public symbols
+for the generated code) and run `py -3 scripts/prof.py --launch logs/x.log --delay 60 --seconds 20`
+with the usual env: it samples every thread's RIP (Suspend/GetThreadContext), walks the stacks of
+`nv2a_ack_thread` with dbghelp and prints per-thread CPU, flat hot spots and callers.
+The D3D11 back end also prints per-frame ms (draw / texture / clear / sync) with its fps line.
+
+Notre Dame gameplay before the fixes (~25 fps):
+
+| Thread | CPU | Where |
+|---|---|---|
+| `nv2a_ack_thread` (pushbuffer executor) | 95% | `draw_primitive` 72% incl.: `ffp_vertex` 37% (`lit_color` 23%), clip/raster 19%; `strchr` 8.5%; host clock 11% |
+| guest main (`WinMainCRTStartup`) | 76% | 85% in `sub_00152D20` — D3D spinning on the GPU |
+| framebuffer window | 37% | `StretchDIBits` (GDI) |
+
+The D3D11 back end itself was ~3 ms per frame (readback 1.1, texture hash/decode 1.0).
+Without the readback (`VH_NO_READBACK=1`, diagnostic) ~28.5 fps.
+
+Fixes (toolkit patch, see `tools/patches/README.md`):
+- `draw_primitive` called `getenv("RECOMP_PB_EXEC_VERBOSE")` for every draw (MSVC getenv scans the
+  environment: the `strchr`) — cached.
+- `raster_batch_program` transformed every index; a per-batch post-transform vertex cache now
+  transforms each distinct index once (`ffp_vertex` 37% -> 25%).
+- `xbox_VblankAckHeld()` (a QPC read) once per ack pass instead of per register.
+
+Result: gameplay **33–37 fps** (was 24–25), frames identical on the contact sheet. Executor 85% CPU,
+15% idle. Remaining executor cost: `raster_xf_clipped` 24%, `ffp_vertex` 25% (lighting 15%).
+`RECOMP_D3D_PRESENT=1` (toolkit's D3D11 window presenter) replaces the GDI blit; now in `run-dev.bat`.

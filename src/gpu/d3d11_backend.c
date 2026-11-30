@@ -659,10 +659,16 @@ static ID3D11SamplerState *sampler_state(const Nv2aTexture *t)
 /* ── back end entry points ───────────────────────────────────────────── */
 
 static unsigned long long s_stat_draws, s_stat_tris, s_stat_clears, s_stat_flips;
+/* Host time spent inside the back end (QPC ticks), reported with the fps line:
+ * draw (incl. texture decode/upload), present_sync (readback), and the gap
+ * between back-end calls (executor decode/transform + waiting for the guest). */
+static LONGLONG s_t_draw, s_t_tex, s_t_sync, s_t_clear;
+static LONGLONG qpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 
 static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
                      uint32_t flags, uint32_t argb, uint32_t zstencil)
 {
+    LONGLONG t0 = qpc();
     if (!device_up() || !bind_surface(s, rs->zeta_va))
         return;
     if (flags & 0xF0u) {
@@ -676,6 +682,7 @@ static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
             (float)(zstencil >> 8) / 16777215.0f, (UINT8)(zstencil & 0xFF));
     }
     s_stat_clears++;
+    s_t_clear += qpc() - t0;
 }
 
 static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
@@ -687,6 +694,7 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     ID3D11BlendState *bs;
     ID3D11DepthStencilState *ds;
     uint32_t done = 0;
+    LONGLONG t0 = qpc(), tt;
 
     if (!b->count || !device_up() || !bind_surface(s, r->zeta_va))
         return;
@@ -698,7 +706,10 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     k.zscale_inv = 1.0f / (r->depth_max > 1.0f ? r->depth_max : 16777215.0f);
     k.alpha_func = r->alpha_test_enable ? (r->alpha_func ? r->alpha_func : 0x207) : 0;
     k.alpha_ref = (float)(r->alpha_ref & 0xFF) / 255.0f;
-    if (b->texture && (srv = texture_srv(b->texture))) {
+    tt = qpc();
+    srv = b->texture ? texture_srv(b->texture) : NULL;
+    s_t_tex += qpc() - tt;
+    if (srv) {
         ID3D11SamplerState *ss = sampler_state(b->texture);
         k.textured = 1;
         k.inv_tex[0] = 1.0f / (float)b->texture->width;
@@ -743,12 +754,17 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     s_last_drawn = s_bound_rt;
     s_stat_draws++;
     s_stat_tris += b->count / 3;
+    s_t_draw += qpc() - t0;
 }
 
 static void be_present_sync(void)
 {
-    if (!s_dev || s_failed) return;
+    static int no_rb = -1;
+    LONGLONG t0 = qpc();
+    if (no_rb < 0) no_rb = getenv("VH_NO_READBACK") != NULL;
+    if (!s_dev || s_failed || no_rb) return;
     target_readback(s_last_drawn);
+    s_t_sync += qpc() - t0;
 }
 
 static void be_flip(void)
@@ -758,10 +774,16 @@ static void be_flip(void)
     s_stat_flips++;
     if (!t0) t0 = now;
     if (now - t0 >= 10000) {
-        fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s\n",
+        LARGE_INTEGER f;
+        double ms, nf = s_stat_flips ? (double)s_stat_flips : 1.0;
+        QueryPerformanceFrequency(&f);
+        ms = 1000.0 / (double)f.QuadPart / nf;
+        fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
+                " | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
-                (now - t0) / 1000.0);
+                (now - t0) / 1000.0, s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
+        s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
         t0 = now;
     }
 }

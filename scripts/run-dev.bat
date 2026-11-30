@@ -12,6 +12,8 @@ set RECOMP_USB=1
 set RECOMP_ASYNC_IO=1
 set RECOMP_FB_WINDOW=1
 set RECOMP_KEYBOARD=1
+rem Window presents through D3D11 (GDI StretchDIBits took ~40% of a core).
+set RECOMP_D3D_PRESENT=1
 if not exist logs mkdir logs
 build\Release\GabrielRecomp.exe %* 2> logs\last-run.log
 endlocal
