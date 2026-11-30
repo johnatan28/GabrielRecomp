@@ -25,3 +25,43 @@
 - Next: dump `[0x16BE78]+0x2C/+0x30` at the hang (`RECOMP_PEEK`), find who is supposed to write the GET
   shadow at 0x80001000 (XDK 5788 D3D), and make the executor / NV2A model update it — rather than
   shimming the loop.
+
+## Boot 4–16 — 2026-11-29 (semaphore, USB, deferred I/O APCs)
+
+### Fixed: D3D GPU semaphore (logos, XMV movies and menus now run)
+`src/main.c` starts `vh_semaphore_watch`: reads the device pointer at `0x0016BE78`, takes
+`device+0x30` (the GPU semaphore, `0x80001000`) and hands it to the executor with
+`nv2a_pb_set_semaphore_target()`. The executor then writes `0x1D70` releases there and
+`D3D_BlockOnTime` (`sub_00152F00`) sees real progress. Result: VUG logo, copyright screen, Saffire
+and Universal logos, and the full `gameintro.xmv` intro play correctly (XMV decoded by the lifted XDK).
+
+### Fixed: controller
+The toolkit template never calls `xbox_OhciInit()`, so `RECOMP_USB=1` was inert. `main.c` now calls it
+after the kernel bridge. With `RECOMP_USB=1 RECOMP_PAD_PRESS=0x10,2500,250` (synthetic Start) the
+intro is skipped, the menus are passed, a save is touched (`U:\12E19E909C1F\SaveMeta.xbx`), and the
+game loads Van Helsing's model, the shaders (`.psh/.vsh`) and level **M00 `ND_R01.GRP.bin`**.
+
+### Fixed: level streaming stuck on "LOADING..."
+Level packs are read with `ReadFileEx` (APC routine = `NtUserIoApcDispatcher`). The toolkit delivered
+the completion inline inside `NtReadFile`; `main.c` now calls `xbox_SetDeferredIoApc(1)` (deliver on
+the next alertable wait; `VH_INLINE_IO_APC=1` reverts). Together with `RECOMP_ASYNC_IO=1` the loader
+moves on to `sounds\xcn0_6.xib` streaming (301,056-byte chunks) and the executor rasterises ~300k
+triangles (fixed-function, 0 textured batches) — the first 3D work.
+
+### Open: hang after the level loads
+- `RECOMP_PB_WALK=dma` is required for PGRAPH `0x400B10` (method `0x0310`/subch 5 latch); without it
+  `sub_00152B60` spins (`(sem<<2 ^ latch) & 0x7C`). With it the latch matches.
+- Then D3D waits on its own static KEVENT at `device+0x1DCC` (`0x0016DC4C`) via `KeWaitForSingleObject`
+  (`0x00153048` loop) which returned `C0000001`; `RECOMP_TITLE_KEVENTS=1` makes it a real event.
+- Still stuck: `fence(dev+0x2C) = sem + 2` forever, PUT == GET, GPU stats frozen. Next: find who should
+  signal the event — D3D patches a "wake me" software method into the pushbuffer and expects the GPU
+  ISR (`KeConnectInterrupt` vector 3 → `0x00156340`) → DPC → `KeSetEvent`. Check that the executor raises
+  the software-method interrupt for that NOP (`RECOMP_PB_WALK=dma` doc: "delivers D3D's software-method
+  interrupt") and that the last two releases are not in a segment it skipped.
+- Window/dumps go black after the copyright screen in the DMA-walk runs although triangles are
+  rasterised: check which surface PCRTC scans vs. the draw surface (`0x0035C000`).
+
+### Current best flag set
+`VH_DIAG=1 RECOMP_TITLE_KEVENTS=1 RECOMP_PB_EXEC=1 RECOMP_PB_WALK=dma RECOMP_VBLANK=paced
+RECOMP_AC97_READY=1 RECOMP_USB=1 RECOMP_ASYNC_IO=1 RECOMP_FB_WINDOW=1 RECOMP_PAD_PRESS=0x10,2500,250`
+(`VH_DIAG` prints fence / semaphore / latch every 2 s.)

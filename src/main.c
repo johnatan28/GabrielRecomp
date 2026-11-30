@@ -86,6 +86,55 @@ extern ptrdiff_t g_xbox_mem_offset;
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
 
+/* ── Van Helsing: XDK D3D GPU semaphore ────────────────────────────────
+ *
+ * XDK 5788 D3D keeps its device as a static object; the pointer to it is at
+ * 0x0016BE78 (device at 0x0016BE80). device+0x2C is the newest fence D3D has
+ * issued, device+0x30 points at the GPU semaphore in contiguous memory
+ * (0x80001000 on boot). D3D_BlockOnTime (sub_00152F00, tail loop at
+ * 0x00153037) spins until *semaphore catches up with the fence it waits for.
+ *
+ * Only the GPU writes that word, via BACK_END_WRITE_SEMAPHORE_RELEASE
+ * (0x1D70), so the pushbuffer executor must know where it lives. D3D can
+ * rewrite device+0x30 on reset, so keep re-reading it.
+ * See tools/xboxrecomp/docs/technical/d3d8ltcg-device-context.md. */
+#define VH_D3D_DEVICE_PTR  0x0016BE78u
+#define VH_D3D_SEM_PTR_OFF 0x30u
+
+extern void nv2a_pb_set_semaphore_target(uint32_t guest_va);
+
+static DWORD WINAPI vh_semaphore_watch(LPVOID unused)
+{
+    uint32_t last = 0, dev = 0;
+    unsigned tick = 0;
+    int diag = getenv("VH_DIAG") != NULL;
+    (void)unused;
+    for (;;) {
+        volatile uint32_t *pdev = (volatile uint32_t *)
+            ((uintptr_t)g_xbox_mem_offset + VH_D3D_DEVICE_PTR);
+        dev = *pdev;
+        if (dev >= 0x10000u && dev < 0x04000000u) {
+            uint32_t sem = *(volatile uint32_t *)
+                ((uintptr_t)g_xbox_mem_offset + dev + VH_D3D_SEM_PTR_OFF);
+            if (sem && sem != last && (sem & 3u) == 0) {
+                nv2a_pb_set_semaphore_target(sem);
+                fprintf(stderr, "[D3D] GPU semaphore at 0x%08X (device 0x%08X)\n",
+                        sem, dev);
+                last = sem;
+            }
+        }
+        if (diag && last && ++tick % 2000 == 0) {
+            uint32_t semv = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + last);
+            uint32_t latch = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + 0xFD400B10u);
+            uint32_t fence = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + dev + 0x2Cu);
+            fprintf(stderr, "[VHDIAG] fence(dev+2C)=%u sem=%u latch400B10=%08X (sem<<2^latch)&7C=%02X\n",
+                    fence, semv, latch, ((semv << 2) ^ latch) & 0x7Cu);
+        }
+        Sleep(1);
+    }
+    return 0;
+}
+
 /* ── Forward declarations ──────────────────────────────────── */
 
 static BOOL load_xbe(const char *path, void **out_data, size_t *out_size);
@@ -363,6 +412,25 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     printf("Initializing kernel bridge...\n");
     xbox_kernel_bridge_init();
 
+    /* File I/O completion APCs: deliver them on the next alertable wait, as
+     * the real kernel does, instead of inline inside NtReadFile. Van Helsing
+     * streams level packs (data\Mxx\*.GRP.bin) with ReadFileEx; run inline,
+     * the completion fires before the streamer marks the request in flight
+     * and the loading screen never ends. VH_INLINE_IO_APC=1 restores the
+     * toolkit default for comparison. */
+    {
+        extern void xbox_SetDeferredIoApc(int on);
+        xbox_SetDeferredIoApc(getenv("VH_INLINE_IO_APC") ? 0 : 1);
+    }
+
+    /* USB host controllers + pads (the title's own XAPI enumerates them).
+     * Opt-in inside the toolkit: does nothing unless RECOMP_USB is set. The
+     * toolkit's template never called it, so RECOMP_USB alone was inert. */
+    {
+        extern void xbox_OhciInit(void);
+        xbox_OhciInit();
+    }
+
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;
 
@@ -408,6 +476,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * silently inert, and the one diagnostic that tells a hang from slowness
      * does nothing while appearing to be set. */
     xbox_WatchdogStart();
+
+    /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
+    CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
 
     /* Step 7: Call the recompiled entry point */
     printf("\nStarting game...\n");
