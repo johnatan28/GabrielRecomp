@@ -251,3 +251,23 @@ or its absolute value, specular alpha, or the vertex's fog attribute). With ligh
 specular colour now reaches `oD1` (combiner input v1). Result: the nave's blue distance haze, the
 angel statue at the far end visible through it (`logs/rc/cmp_fog.png`); gameplay ~33 fps.
 Not done: lit specular (specular power), texture-coordinate generation/matrices in the FFP.
+
+## Fixed-function vertex blending (skinned characters) — 2026-11-30
+
+Van Helsing showed only his hat and a coat flap; the rest of his body (and every skinned NPC)
+drew zero triangles. `RECOMP_FRAME_TRACE` now prints a per-batch screen bounding box plus
+`SET_SKIN_MODE` (0x0328) / lighting, which showed the culprits: all `skin 5` (4 matrices, last
+weight generated) batches. `ffp_vertex` ignored the skin mode and pushed every vertex through the
+composite matrix, which with skinning on holds projection x viewport only.
+
+Fix (toolkit patch, `nv2a_pb_exec.c`): `ffp_skin_count`/`ffp_eye` blend the position (and normal)
+over model-view matrices 0..n-1 (0x0480 + 0x40·k) with weights from v1, the "G" modes generating
+the last weight as 1 − Σ others (xemu vsh-ff.c `append_skinning_code`); the blended eye-space
+position then goes through the composite matrix. Lighting and fog use the same skinned eye
+position. The PROJECTION register (0x0440) is never written by this title — don't use it.
+Result: complete character with coat, arms, pistols, legs and floor reflection
+(`logs/rc/b44_full.png`); 2x internal scale ~27 fps.
+Also checked: the pause menu's greyscale backdrop + dark panel under the GPU combiners is the
+real effect (the CPU path had missed it), not a regression.
+Diagnostics added: `RECOMP_FRAME_TRACE_FLIPS=n` (trace n flips; this title flips twice a frame).
+Not done: skinned normals use the model-view rows rather than the inverse model-view matrices.
