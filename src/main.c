@@ -314,8 +314,68 @@ typedef struct MCPXAPUState MCPXAPUState;
 extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern MCPXAPUState *g_apu_state;
 
+/* Stack overflows used to end the process without a word: the handler
+ * below had no stack left to run on. Threads that start in this executable
+ * (guest and toolkit threads) reserve room for it -- a TLS callback runs on
+ * each thread's start, whoever created it; driver threads keep their own
+ * small stacks untouched. The report itself is minimal (no CRT, no dbghelp)
+ * so it fits in what is left on any thread: thread id, RIP, RSP and raw
+ * return addresses, resolved offline against the PDB. */
+typedef LONG (NTAPI *vh_ntqit_fn)(HANDLE, int, PVOID, ULONG, PULONG);
+
+static void NTAPI vh_tls_callback(PVOID h, DWORD reason, PVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH || reason == DLL_THREAD_ATTACH) {
+        static vh_ntqit_fn q;
+        ULONG_PTR start = 0;
+        uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+        if (!q)
+            q = (vh_ntqit_fn)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread");
+        if (q)
+            q(GetCurrentThread(), 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, NULL);
+        if (reason == DLL_PROCESS_ATTACH
+            || (start >= base && start < base + nt->OptionalHeader.SizeOfImage)) {
+            ULONG guarantee = 32 * 1024;
+            SetThreadStackGuarantee(&guarantee);
+        }
+    }
+    (void)h;
+}
+#pragma comment(linker, "/INCLUDE:_tls_used")
+#pragma comment(linker, "/INCLUDE:vh_tls_callback_ptr")
+#pragma const_seg(".CRT$XLB")
+extern const PIMAGE_TLS_CALLBACK vh_tls_callback_ptr;
+const PIMAGE_TLS_CALLBACK vh_tls_callback_ptr = vh_tls_callback;
+#pragma const_seg()
+
+static void report_stack_overflow(PEXCEPTION_POINTERS ep)
+{
+    void *frames[48];
+    char line[96];
+    USHORT n, i;
+    DWORD w;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    int len = wsprintfA(line, "[CRASH] STACK OVERFLOW thread %lu RIP=%p RSP=%p exe=%p\r\n",
+                        GetCurrentThreadId(), (void *)ep->ContextRecord->Rip,
+                        (void *)ep->ContextRecord->Rsp, (void *)GetModuleHandleA(NULL));
+    WriteFile(err, line, (DWORD)len, &w, NULL);
+    n = RtlCaptureStackBackTrace(0, 48, frames, NULL);
+    for (i = 0; i < n; i++) {
+        len = wsprintfA(line, "  #%02u %p\r\n", i, frames[i]);
+        WriteFile(err, line, (DWORD)len, &w, NULL);
+    }
+}
+
 static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 {
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        static volatile LONG once;
+        if (InterlockedExchange(&once, 1) == 0)
+            report_stack_overflow(ep);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         uintptr_t fault_addr = ep->ExceptionRecord->ExceptionInformation[1];
 

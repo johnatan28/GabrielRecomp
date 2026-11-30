@@ -185,10 +185,69 @@ A/B, Notre Dame gameplay, mean of the last five 10 s windows: toolkit presenter 
 swap chain 30.3 / 32.4; own at 2× 31.4. Run-to-run variance (where the Start pulses land) is larger
 than any difference: the presenter costs nothing and 2× is free on this GPU.
 
-### Known issue: rare hang during USB init
+### Known issue: rare hang during USB init (fixed below: a stack overflow, not a hang)
 Two of ~25 boots stopped at exactly the same log line (593 lines; after
 `KeConnectInterrupt: vector 1 -> routine 0x0020796E context 0x01091D78`, when the framebuffer window
 opens, before the first `[OHCI0] raised ... ISR claimed it`). Seen before the presenter changes too;
 0/10 in a dedicated repro loop. The `cli`/`sti` no-ops reached there (`sub_00207A5C`, XPP) only guard a
 frame-number/timer read pair, so they are not an obvious cause. Next time: `RECOMP_WATCHDOG_SECS=20`
 to get the stuck thread's stack.
+
+## Boot 32–34 — 2026-11-30: register combiners on the GPU
+
+The executor now hands the back end the combiner interface (toolkit patch, `nv2a_backend.h`):
+`Nv2aBatch.ex` (per vertex: specular `oD1`, fog-unit factor, all four stages' `(s,t,r,q)`),
+`stages[4]` (texture per stage, with palette / cube face stride / texel-vs-normalised coordinates /
+border colour), `combiner` (the `Nv2aCombiner` state), fog colour and clip-plane mode. Filled only for
+transformed batches once the title has programmed the combiners (`rc_seen`), i.e. every 3D and HUD draw
+in Van Helsing (`rc` count = draw count in the fps line).
+
+`src/gpu/d3d11_backend.c` evaluates them in a second pixel shader, a line-for-line port of the
+toolkit's `nv2a_combiner.c` (xemu psh.c rules: input mappings, dot products, mux on r0.a, scale/bias,
+blue-to-alpha, per-stage or shared c0/c1, final combiner with V1R0 sum and E*F) plus the stage fetch
+modes of `rc_stage_fetch` (none, 2D/3D projective, cube map, pass-through, clip plane; bump-env and
+dot-product modes read zero as on the CPU path). Two vertex streams (base 28 B + extension 72 B),
+four 2D + four cube SRV slots, per-stage samplers with border colour. Cube maps are uploaded as six
+array slices (`face_stride` apart in guest memory); P8 textures now decode with their palette.
+`VH_NO_RC=1` falls back to stage 0 x diffuse for comparison.
+
+Result (window captures, `logs/rc/`): candles and the chandelier in the Notre Dame nave are lit
+(dark on the old path), the floor reflection blends with the checker pattern, no garbage or missing
+surfaces. Gameplay fps unchanged (~31; GPU cost of the interpreter is negligible here).
+
+## Boot-time crash (~1 boot in 20) — found and fixed, 2026-11-30
+
+Symptom: the process vanished right after `KeConnectInterrupt: vector 1 ... context 0x01091D78`,
+no message. Exit code `0xC00000FD` (stack overflow) — the fault handler had no stack left to report.
+
+Diagnosis tools (kept):
+- `src/main.c`: a TLS callback gives every thread that starts in the executable a 32 KB stack
+  guarantee, and the VEH prints a minimal report on `EXCEPTION_STACK_OVERFLOW` (no CRT/dbghelp:
+  thread, RIP/RSP, raw frames with module+offset). Driver threads keep their stacks untouched —
+  giving *them* a guarantee made the NVIDIA driver's small-stack threads overflow instead.
+- `scripts/prof.py --dump-stacks --pid N`: every thread's symbolised stack (hang diagnosis).
+- A boot loop that waits for an exit/stall and keeps the log (`hunt_hang.py`, scratch).
+
+Cause: unbounded recursion in XDK USB code (XPP): `sub_00205068` (enumeration step) ->
+`sub_00206957` (submit) -> immediate failure `0x80000300` because the device's hub extension
+`[dev+0x1C]` is 0 -> completion `sub_00204BDA` -> retry `sub_00205068` -> ...
+Why the hub extension was missing: XPP initialises OHCI controller 0 twice, ~0.1 s apart, re-using
+the same KINTERRUPT (`0x002D5A20`) with a new extension as context (`0x80000784`, then
+`0x01091D78`). The toolkit's OHCI model plugged the pad on the first tick the driver enabled RHSC;
+when that landed between the two initialisations, the connect interrupt was serviced with the old
+extension. Crash logs all show the ISR (`cli` in `sub_00207A5C`) before the second connect; good
+logs after it. Not an SMP race: `RECOMP_DISPATCH_GATE=1` crashed too.
+
+Fix (toolkit patch, `src/usb/ohci.c`): the device appears only after the driver has listened
+(operational, MIE+RHSC, same HCCA) for `RECOMP_USB_PLUG_MS` (default 500 ms; a real port debounces
+a connect for 100 ms+); a new HCCA restarts the wait.
+
+## Fixed-function fog and specular — 2026-11-30
+
+`ffp_vertex` left `oFog` at 0, which the fog unit reads as "no fog": every fixed-function batch —
+most of the Notre Dame nave — was unfogged. It now generates the fog coordinate per
+`SET_FOG_GEN_MODE` as xemu's vsh-ff.c does (eye-space radial distance, fog-plane distance `c[57]`
+or its absolute value, specular alpha, or the vertex's fog attribute). With lighting off the vertex
+specular colour now reaches `oD1` (combiner input v1). Result: the nave's blue distance haze, the
+angel statue at the far end visible through it (`logs/rc/cmp_fog.png`); gameplay ~33 fps.
+Not done: lit specular (specular power), texture-coordinate generation/matrices in the FFP.

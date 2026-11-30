@@ -11,7 +11,8 @@
 | 5b | Direct3D 11 back end (`src/gpu/d3d11_backend.c`): gameplay ~24 fps, reflections OK | Done (2026-11-29) |
 | 5c | Executor profiling + fixes (vertex cache, hot getenv): gameplay ~25 -> ~35 fps; `scripts/prof.py` sampling profiler | Done (2026-11-30) |
 | 5d | Own swap chain on the toolkit window, async readback, `VH_SCALE` internal resolution (2× = 1280×960, no fps cost) | Done (2026-11-30) |
-| 5e | Renderer accuracy: register combiners, texture stages 1–3, fog (models too dark) | Next |
+| 5e | Register combiners on the GPU (4 stages, cube maps, P8), fixed-function fog + specular; boot-time USB stack overflow fixed (60/60 clean boots) | Done (2026-11-30) |
+| 5f | Renderer: lit specular, FFP texgen/texture matrices, bump-env/dot-product stage modes; audio next | Next |
 | 6 | Audio (DirectSound + DSP image), XMV movies, input, saves | Pending |
 | 7 | Playable start-to-finish; widescreen / high FPS / resolution options | Pending |
 | 8 | Release pipeline: build-on-player-PC `--prepare`, RecompLauncher listing | Pending |

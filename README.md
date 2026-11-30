@@ -76,7 +76,7 @@ When it is playable, you will need:
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
 | ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`); gameplay ~30–35 fps after executor profiling (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP), controller mapping, saves | 🟡 In progress |
-| 🎨 | **6c** | Renderer accuracy: register combiners, texture stages 1–3, fog | ⬜ Next |
+| 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step, RecompLauncher listing | ⬜ Pending |
 
@@ -90,7 +90,7 @@ Every monster Gabriel faces is a piece of the Xbox that has to be slain — reim
 
 | | Monster | Subsystem | What has to happen | Status |
 |:-:|---|---|---|:-:|
-| 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | XDK D3D lifted as-is; NV2A pushbuffer executed by the toolkit, drawn by our **D3D11 renderer** | 🟡 gameplay renders, combiners pending |
+| 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | XDK D3D lifted as-is; NV2A pushbuffer executed by the toolkit, drawn by our **D3D11 renderer** (register combiners in a pixel shader) | 🟡 gameplay renders with combiners + fog |
 | 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | 🟡 159/159 bridged |
 | 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | ⬜ |
 | 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | ⬜ |
@@ -189,6 +189,7 @@ build\Release\GabrielRecomp.exe
 | `VH_VSYNC=1` | present with vsync |
 | `VH_PRESENT=toolkit` | let the toolkit window present instead of the renderer's swap chain |
 | `VH_RENDERER=cpu` | toolkit CPU rasteriser instead of Direct3D 11 (slow, for comparison) |
+| `VH_NO_RC=1` | skip the register combiners (stage 0 × diffuse), for comparison |
 
 `-DVH_PROFILE_SYMBOLS=ON` at configure time writes a PDB for `scripts/prof.py` (sampling profiler).
 

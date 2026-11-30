@@ -1,5 +1,5 @@
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index b6e73e0..b89ed8d 100644
+index b6e73e0..3aea92c 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
 @@ -2052,6 +2052,27 @@ static void bridge_KeSetEvent(void)
@@ -30,11 +30,78 @@ index b6e73e0..b89ed8d 100644
  /* ── KeWaitForSingleObject (ordinal 159) ─────────────────── */
  static void bridge_KeWaitForSingleObject(void)
  {
+@@ -3500,9 +3521,9 @@ static void bridge_KeConnectInterrupt(void)
+         if (vector < XBOX_MAX_VECTORS) {
+             g_connected_isr[vector] = interrupt_va;
+             fprintf(stderr, "  [KERNEL] KeConnectInterrupt: vector %u -> "
+-                            "routine 0x%08X context 0x%08X\n",
++                            "routine 0x%08X context 0x%08X (KINTERRUPT 0x%08X, from 0x%08X)\n",
+                     vector, BRIDGE_MEM32(interrupt_va + 0),
+-                    BRIDGE_MEM32(interrupt_va + 4));
++                    BRIDGE_MEM32(interrupt_va + 4), interrupt_va, BRIDGE_MEM32(g_esp));
+             fflush(stderr);
+         }
+     }
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
-index 87788ed..5554c9b 100644
+index 87788ed..2a9aa62 100644
 --- a/src/kernel/nv2a_backend.h
 +++ b/src/kernel/nv2a_backend.h
-@@ -127,4 +127,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+@@ -28,6 +28,7 @@
+ #define NV2A_BACKEND_H
+ 
+ #include <stdint.h>
++#include "nv2a_combiner.h"
+ 
+ /* The colour surface being drawn into, in real (anti-aliased) pixels.
+  * aa_sx/aa_sy give the anti-aliasing factor, so width/aa_sx is the logical
+@@ -51,6 +52,14 @@ typedef struct {
+      * a linear texture) and the raw SET_TEXTURE_FILTER word (MIN in bits
+      * 16-23). A back end that ignores them samples level 0. */
+     uint32_t levels, filter;
++    /* Filled by executors with the combiner interface (Nv2aBatch.ex); zero
++     * otherwise. palette: guest address of the CLUT for P8 formats.
++     * cube: six faces, face_stride bytes apart (each face with its mips).
++     * texel_coords: the stage's coordinates are in texels (linear formats)
++     * rather than normalised. border/border_color: FORMAT's BORDER bit and
++     * SET_TEXTURE_BORDER_COLOR (ARGB). */
++    uint32_t palette, cube, face_stride, texel_coords;
++    uint32_t border, border_color;
+ } Nv2aTexture;
+ 
+ typedef struct {
+@@ -82,11 +91,31 @@ typedef struct {
+     uint32_t stencil_write_mask, stencil_fail, stencil_zfail, stencil_zpass;
+ } Nv2aRenderState;
+ 
++/* What a vertex carries beyond Nv2aVertex, for back ends that evaluate the
++ * register combiners themselves: parallel to Nv2aBatch.vertices. */
++typedef struct {
++    uint32_t specular;              /* oD1, 0xAARRGGBB */
++    float    fog;                   /* fog-unit factor 0..1 (1: no fog) */
++    float    tex[4][4];             /* stage coordinates (s,t,r,q) as produced */
++} Nv2aVertexEx;
++
+ typedef struct {
+     const Nv2aVertex  *vertices;    /* triangle list: count is a multiple of 3 */
+     uint32_t           count;
+     const Nv2aTexture *texture;     /* NULL: untextured */
+     const Nv2aRenderState *state;
++    /* The combiner interface. ex NULL (pre-transformed batches, or the title
++     * never programmed the combiners): only `texture` x diffuse is known.
++     * Otherwise every pixel is nv2a_rc_eval(combiner, diffuse, specular,
++     * (fog colour, fog factor), stage results) -- see nv2a_combiner.c, and
++     * the stage fetch modes in SET_SHADER_STAGE_PROGRAM (combiner->
++     * stage_program, 5 bits per stage). stages[i] is NULL for a stage with no
++     * valid texture, which samples white. fog_color is SET_FOG_COLOR as
++     * written (R in bits 0-7). */
++    const Nv2aVertexEx *ex;
++    const Nv2aTexture  *stages[4];
++    const Nv2aCombiner *combiner;
++    uint32_t fog_color, clip_plane_mode;
+ } Nv2aBatch;
+ 
+ typedef struct {
+@@ -127,4 +156,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
   * the semaphore context DMA object through RAMIN. */
  void nv2a_pb_set_semaphore_target(uint32_t guest_va);
  
@@ -48,7 +115,7 @@ index 87788ed..5554c9b 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..e266844 100644
+index 57e8f8e..6c6c6d1 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
@@ -62,7 +129,166 @@ index 57e8f8e..e266844 100644
  /* Unhandled methods, ranked. The interesting output is not that something was
   * skipped but which things dominate, because that is the order to implement
   * them in. */
-@@ -3341,9 +3345,38 @@ static void raster_batch_program(void)
+@@ -856,7 +860,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
+     s_gpu.texs[0].color  = tex->color;
+     s_gpu.texs[0].addr_u = 3;
+     s_gpu.texs[0].addr_v = 3;
+-    s_gpu.texs[0].palette = 0;          /* ponytail: no palettised formats */
++    s_gpu.texs[0].palette = tex->palette;   /* 0 from older callers */
+     s_gpu.texs[0].levels = 1;
+     s_gpu.texs[0].filter = 0;
+     s_gpu.texs[0].cube   = 0;
+@@ -2053,10 +2057,48 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+         c[0] = c[1] = c[2] = c[3] = 1.0f;
+     for (i = 0; i < 4; i++)
+         out->d0[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
++    /* Lighting off: the vertex's specular colour passes through to oD1, which
++     * the combiners can read (v1). ponytail: lit specular is not computed. */
++    if (!s_reg[0x0314 / 4] && fetch_attr(&s_gpu.attr[4], index, c))
++        for (i = 0; i < 4; i++)
++            out->d1[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
+ 
+     fetch_attr(texcoord_attr(), index, out->tex[0]);
+     for (st = 1; st < 4; st++)
+         fetch_attr(&s_gpu.attr[9 + st], index, out->tex[st]);
++
++    /* The fog coordinate, as the fixed-function pipeline generates it
++     * (SET_FOG_GEN_MODE, xemu vsh-ff.c): distance from the eye, distance
++     * from the fog plane (c[57], SET_FOG_PLANE) or its absolute value, or
++     * taken from the vertex. Left at 0 it read as "no fog" for every
++     * fixed-function batch, i.e. most of a lit 3D scene. */
++    if (s_gpu.fog_enable) {
++        const float *mv = (const float *)&s_reg[0x0480 / 4];
++        const float *plane = nv2a_vsh_constant(57);
++        float e[3], d = 0.0f, a[4];
++        for (i = 0; i < 3; i++)
++            e[i] = mv[4 * i] * in[0] + mv[4 * i + 1] * in[1]
++                 + mv[4 * i + 2] * in[2] + mv[4 * i + 3] * in[3];
++        switch (s_reg[0x02A0 / 4]) {               /* SET_FOG_GEN_MODE */
++        case 0:                                     /* SPEC_ALPHA */
++            if (fetch_attr(&s_gpu.attr[4], index, a))
++                d = a[3];
++            break;
++        case 1:                                     /* RADIAL */
++            d = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
++            break;
++        case 2: case 3:                             /* PLANAR, ABS_PLANAR */
++            d = plane[0] * e[0] + plane[1] * e[1] + plane[2] * e[2] + plane[3];
++            if (s_reg[0x02A0 / 4] == 3)
++                d = fabsf(d);
++            break;
++        default:                                    /* FOG_X: the vertex's own */
++            if (fetch_attr(&s_gpu.attr[5], index, a))
++                d = a[0];
++            break;
++        }
++        out->fog[0] = d;
++    }
+     return 1;
+ }
+ 
+@@ -2162,6 +2204,13 @@ static int s_xf_no_tex;
+ #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
+ static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
+ static uint32_t   s_bcount;
++/* Parallel to s_bverts for the transformed path: specular, fog, all four
++ * stages' coordinates. Valid for the flush only if every vertex has one. */
++static Nv2aVertexEx *s_bex;
++static uint32_t      s_bex_count;
++static float fog_factor(float d);
++static uint32_t tex_face_stride(const Texture *t);
++static uint32_t pack_color(const float c[4]);
+ 
+ static Nv2aVertex *backend_slot(void)
+ {
+@@ -2188,6 +2237,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+     o->diffuse = pack_color(v->d0);
+     o->u = v->tex[0][0] * su;
+     o->v = v->tex[0][1] * sv;
++    if (!s_bex)
++        s_bex = (Nv2aVertexEx *)calloc(NV_BACKEND_MAX_VERTS, sizeof *s_bex);
++    if (s_bex && s_bex_count == (uint32_t)(o - s_bverts)) {
++        Nv2aVertexEx *x = &s_bex[s_bex_count++];
++        x->specular = pack_color(v->d1);
++        x->fog = fog_factor(v->fog[0]);
++        memcpy(x->tex, v->tex, sizeof x->tex);
++    }
++}
++
++static void backend_tex_desc(const Texture *t, Nv2aTexture *o)
++{
++    memset(o, 0, sizeof *o);
++    o->offset = t->offset;
++    o->width  = t->width;
++    o->height = t->height;
++    o->pitch  = t->pitch;
++    o->color  = t->color;
++    o->addr_u = t->addr_u;
++    o->addr_v = t->addr_v;
++    o->levels = t->pitch ? 1 : t->levels;
++    o->filter = t->filter;
++    o->palette = t->palette;
++    o->cube = t->cube ? 1u : 0u;
++    o->face_stride = t->cube ? tex_face_stride(t) : 0;
++    o->texel_coords = tex_size_from_format(t->color) ? 0u : 1u;
++    o->border = t->border_color ? 1u : 0u;
++    o->border_color = t->border;
+ }
+ 
+ /* `textured`: the batch carried texture coordinates, so the bound texture is
+@@ -2196,32 +2273,41 @@ static void backend_flush(int textured)
+ {
+     Nv2aSurface surf;
+     Nv2aRenderState rs;
+-    Nv2aTexture tex;
++    Nv2aTexture tex, stex[4];
+     Nv2aBatch batch;
++    static int no_rc = -1;
+ 
+     if (!s_bcount)
+         return;
++    if (no_rc < 0)
++        no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
+     current_surface(&surf);
+     current_render_state(&rs);
++    memset(&batch, 0, sizeof batch);
+     batch.vertices = s_bverts;
+     batch.count = s_bcount;
+     batch.texture = NULL;
+     batch.state = &rs;
+     if (textured && s_gpu.texs[0].valid) {
+-        tex.offset = s_gpu.texs[0].offset;
+-        tex.width  = s_gpu.texs[0].width;
+-        tex.height = s_gpu.texs[0].height;
+-        tex.pitch  = s_gpu.texs[0].pitch;
+-        tex.color  = s_gpu.texs[0].color;
+-        tex.addr_u = s_gpu.texs[0].addr_u;
+-        tex.addr_v = s_gpu.texs[0].addr_v;
+-        tex.levels = s_gpu.texs[0].pitch ? 1 : s_gpu.texs[0].levels;
+-        tex.filter = s_gpu.texs[0].filter;
++        backend_tex_desc(&s_gpu.texs[0], &tex);
+         batch.texture = &tex;
+     }
++    if (s_bex && s_bex_count == s_bcount && s_gpu.rc_seen && !no_rc) {
++        int st;
++        batch.ex = s_bex;
++        batch.combiner = &s_gpu.rc;
++        batch.fog_color = s_gpu.fog_color;
++        batch.clip_plane_mode = s_gpu.clip_plane_mode;
++        for (st = 0; st < 4; st++)
++            if (s_gpu.texs[st].valid) {
++                backend_tex_desc(&s_gpu.texs[st], &stex[st]);
++                batch.stages[st] = &stex[st];
++            }
++    }
+     s_backend->draw(&surf, &batch);
+     s_gpu.tris_drawn += s_bcount / 3;
+     s_bcount = 0;
++    s_bex_count = 0;
+     note_drawn();
+ }
+ 
+@@ -3341,9 +3427,38 @@ static void raster_batch_program(void)
  
      if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
          return;
@@ -104,7 +330,7 @@ index 57e8f8e..e266844 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3701,7 +3734,12 @@ static void draw_primitive(void)
+@@ -3701,7 +3816,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -118,7 +344,7 @@ index 57e8f8e..e266844 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +4507,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +4589,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -158,6 +384,71 @@ index 0f1c02e..818f1fd 100644
              if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
                  mask &= ~NV2A_ACK_PMC_INTR_PCRTC;
              else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)
+diff --git a/src/usb/ohci.c b/src/usb/ohci.c
+index 94c6b17..63dbb38 100644
+--- a/src/usb/ohci.c
++++ b/src/usb/ohci.c
+@@ -1080,8 +1080,17 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+     int      held_off_warned = 0, held_off_forced = 0, gated = 0;
+     unsigned last_ack = 0;
+     unsigned first_port = 0, settle = 0;
++    /* Plug delay: ticks the driver has been listening (operational, MIE and
++     * RHSC enabled, same HCCA) before the device appears. */
++    unsigned listen_ticks = 0, plug_ticks;
++    uint32_t listen_hcca = 0;
+ 
+     (void)unused;
++    {
++        const char *ms = getenv("RECOMP_USB_PLUG_MS");
++        unsigned v = ms ? (unsigned)atoi(ms) : 500u;
++        plug_ticks = v / OHCI_TICK_MS;
++    }
+     {
+         uint32_t tib = xbox_AllocThreadTib();
+         if (!tib) {
+@@ -1117,6 +1126,24 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+          * change during its own bring-up scan, and a reset clears interrupt
+          * status, so a device that was always there is one that never
+          * arrives. */
++        /* ...and only once it has stayed that way for a while (RECOMP_USB_PLUG_MS,
++         * default 500 ms -- a real port debounces a connect for 100 ms and
++         * more). Van Helsing's XPP initialises controller 0 twice, about a
++         * tenth of a second apart, reusing the same KINTERRUPT with a new
++         * extension as its context: a device presented to the first instance
++         * had its connect interrupt serviced with the old extension, and the
++         * enumeration that followed retried a failing request synchronously
++         * from its own completion until the stack overflowed (about one boot
++         * in twenty). A new HCCA is a new instance: the wait starts over. */
++        if (!plugged && (enable & INTR_RHSC)) {
++            uint32_t hcca_now = hc->reg[HcHCCA / 4];
++            if (hcca_now != listen_hcca) {
++                listen_hcca = hcca_now;
++                listen_ticks = 0;
++            }
++            if (listen_ticks++ < plug_ticks)
++                goto frame_clock;
++        }
+         if (!plugged && (enable & INTR_RHSC)) {
+             /* Which port the device appears on decides which controller slot
+              * XAPI assigns it, and a title that reads "player 1" without
+@@ -1132,7 +1159,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+             s_plugged_pads = 1;
+             first_port = port;
+             fprintf(stderr, "  [OHCI0] operational after %u ms; device "
+-                            "arriving on port %u\n", waited * 20, port + 1);
++                            "arriving on port %u (listened %u ms)\n", waited * OHCI_TICK_MS,
++                    port + 1, listen_ticks * OHCI_TICK_MS);
+             fflush(stderr);
+         }
+ 
+@@ -1154,6 +1182,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+             }
+         }
+ 
++    frame_clock:
+         /* The frame clock.
+          *
+          * INTR_SF was defined and never raised, and HcFmNumber only moved when
 diff --git a/src/video/fb_present.c b/src/video/fb_present.c
 index cee70c0..59c131c 100644
 --- a/src/video/fb_present.c

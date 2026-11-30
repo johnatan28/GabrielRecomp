@@ -35,9 +35,17 @@
  * Everything runs on the executor's poll thread, one call at a time; the
  * device is created lazily on the first call.
  *
- * Not modelled yet (the Nv2aBatch interface does not carry them): register
- * combiners and texture stages 1-3 (stage 0 is modulated by the diffuse
- * colour), fog, culling (the executor already culls nothing; CullNone here).
+ * Register combiners: when the executor hands over the combiner interface
+ * (Nv2aBatch.ex: specular, fog factor and all four stages' coordinates per
+ * vertex, plus the combiner state), a second pixel shader evaluates the
+ * NV2A combiners per pixel -- a line-for-line port of the toolkit's
+ * nv2a_combiner.c (itself after xemu's psh.c), with the stage fetch modes of
+ * rc_stage_fetch (none, 2D/3D projective, cube map, pass-through, clip
+ * plane). Batches without it (pre-transformed, or a title that never
+ * programmed the combiners) take the old path: stage 0 x diffuse.
+ * VH_NO_RC=1 forces the old path (comparison). Not modelled: bump-env and
+ * dot-product stage modes (read zero, as on the CPU path), culling (the
+ * executor already culls nothing; CullNone here).
  */
 #define COBJMACROS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -70,6 +78,12 @@ static ID3D11Buffer        *s_vb;
 static ID3D11Buffer        *s_cb;
 static ID3D11RasterizerState *s_rs;
 static UINT                 s_vb_pos;
+static ID3D11VertexShader  *s_rc_vs;
+static ID3D11PixelShader   *s_rc_ps;
+static ID3D11InputLayout   *s_rc_layout;
+static ID3D11Buffer        *s_vbx, *s_rc_cb;
+static UINT                 s_vbx_pos;
+static ID3D11ShaderResourceView *s_white, *s_white_cube;
 static ID3D11VertexShader  *s_blit_vs;
 static ID3D11PixelShader   *s_blit_ps;
 static ID3D11SamplerState  *s_blit_linear, *s_blit_point;
@@ -113,6 +127,110 @@ static const char *k_hlsl =
 "      case 6: ok = a >= r; break;       default: ok = true; break; }\n"
 "    if (!ok) discard; }\n"
 "  return c; }\n";
+
+/* Register-combiner pipeline. The constant buffer carries the combiner
+ * state as the title programmed it; the shader interprets it. */
+typedef struct {
+    float    inv_rt[2], aa[2];
+    float    zscale_inv, alpha_ref;
+    uint32_t alpha_func, pad0;
+    uint32_t cicw[8], aicw[8], cocw[8], aocw[8], f0[8], f1[8];
+    uint32_t final0, final1, final_c0, final_c1;
+    uint32_t control, stage_program, fog_color, clip_plane_mode;
+    float    tex_scale[4][4];   /* xy: coordinate -> normalised; z: 1 cube bound; w: 1 texture bound */
+} RcConsts;
+
+static const char *k_rc_hlsl =
+"cbuffer R : register(b0) {\n"
+"  float2 inv_rt; float2 aa; float zscale_inv; float alpha_ref; uint alpha_func; uint pad0;\n"
+"  uint4 cicw[2]; uint4 aicw[2]; uint4 cocw[2]; uint4 aocw[2]; uint4 f0c[2]; uint4 f1c[2];\n"
+"  uint4 fin; uint4 misc; float4 tex_scale[4]; };\n"
+"struct VI { float3 p : POSITION; float rhw : TEXCOORD1; float4 c : COLOR0; float2 uv : TEXCOORD0;\n"
+"  float4 c1 : COLOR1; float fog : TEXCOORD5; float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7;\n"
+"  float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
+"struct VO { float4 p : SV_Position; float4 c0 : COLOR0; float4 c1 : COLOR1; float fog : TEXCOORD5;\n"
+"  float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7; float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
+"VO rc_vs(VI i) {\n"
+"  VO o; float w = (i.rhw > 0.0 && i.rhw < 1e30) ? 1.0 / i.rhw : 1.0;\n"
+"  float x = i.p.x * aa.x * inv_rt.x - 1.0, y = 1.0 - i.p.y * aa.y * inv_rt.y;\n"
+"  float z = saturate(i.p.z * zscale_inv);\n"
+"  o.p = float4(x * w, y * w, z * w, w); o.c0 = i.c; o.c1 = i.c1; o.fog = i.fog;\n"
+"  o.t0 = i.t0; o.t1 = i.t1; o.t2 = i.t2; o.t3 = i.t3; return o; }\n"
+"Texture2D tx0 : register(t0); Texture2D tx1 : register(t1); Texture2D tx2 : register(t2); Texture2D tx3 : register(t3);\n"
+"TextureCube tc0 : register(t4); TextureCube tc1 : register(t5); TextureCube tc2 : register(t6); TextureCube tc3 : register(t7);\n"
+"SamplerState sm0 : register(s0); SamplerState sm1 : register(s1); SamplerState sm2 : register(s2); SamplerState sm3 : register(s3);\n"
+"uint U8(uint4 a[2], uint s) { return a[s >> 2][s & 3]; }\n"
+"float4 unpackc(uint c) { return float4((c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24) / 255.0; }\n"
+"float map_in(float x, uint b) { float p = max(x, 0.0);\n"
+"  switch ((b >> 5) & 7) { case 0: return p; case 1: return 1.0 - saturate(x); case 2: return 2.0 * p - 1.0;\n"
+"  case 3: return -2.0 * p + 1.0; case 4: return p - 0.5; case 5: return -p + 0.5; case 6: return x; default: return -x; } }\n"
+"float map_out(float x, uint m) { switch (m) { case 0x08: return x - 0.5; case 0x10: return x * 2.0;\n"
+"  case 0x18: return (x - 0.5) * 2.0; case 0x20: return x * 4.0; case 0x30: return x * 0.5; default: return x; } }\n"
+"float3 rd_rgb(float4 R[16], uint b) { float4 r = R[b & 15]; float3 v = (b & 0x10) ? r.aaa : r.rgb;\n"
+"  return float3(map_in(v.x, b), map_in(v.y, b), map_in(v.z, b)); }\n"
+"float rd_a(float4 R[16], uint b) { float4 r = R[b & 15]; return map_in((b & 0x10) ? r.a : r.b, b); }\n"
+"float4 fetch(uint st, float4 tc, Texture2D t2, TextureCube tcb, SamplerState ss, inout bool keep) {\n"
+"  uint mode = (misc.y >> (st * 5)) & 31; float4 sc = tex_scale[st];\n"
+"  if (mode == 0) return float4(0, 0, 0, 1);\n"
+"  if (mode == 1 || mode == 2) { if (sc.w == 0) return 1; float q = tc.w != 0 ? tc.w : 1.0;\n"
+"    return t2.Sample(ss, tc.xy / q * sc.xy); }\n"
+"  if (mode == 3) { if (sc.w == 0) return 1; if (sc.z != 0) return tcb.Sample(ss, tc.xyz);\n"
+"    return t2.Sample(ss, tc.xy * sc.xy); }\n"
+"  if (mode == 4) return saturate(tc);\n"
+"  if (mode == 5) { [unroll] for (uint j = 0; j < 4; j++) { bool ge = (misc.w >> (st * 4 + j)) & 1;\n"
+"      if (ge ? tc[j] >= 0 : tc[j] < 0) keep = false; } return 0; }\n"
+"  return 0; }\n"
+"float4 rc_ps(VO i) : SV_Target {\n"
+"  float4 R[16]; float4 t[4]; bool keep = true; uint s, k;\n"
+"  t[0] = fetch(0, i.t0, tx0, tc0, sm0, keep); t[1] = fetch(1, i.t1, tx1, tc1, sm1, keep);\n"
+"  t[2] = fetch(2, i.t2, tx2, tc2, sm2, keep); t[3] = fetch(3, i.t3, tx3, tc3, sm3, keep);\n"
+"  if (!keep) discard;\n"
+"  [unroll] for (k = 0; k < 16; k++) R[k] = 0;\n"
+"  float4 fogc = unpackc(misc.z); R[3] = float4(fogc.b, fogc.g, fogc.r, saturate(i.fog));\n"
+"  R[4] = i.c0; R[5] = i.c1; R[8] = t[0]; R[9] = t[1]; R[10] = t[2]; R[11] = t[3];\n"
+"  R[12].a = (misc.y & 31) ? t[0].a : 1.0;\n"
+"  uint n = min(misc.x & 255, 8), flags = misc.x >> 8;\n"
+"  for (s = 0; s < n; s++) {\n"
+"    uint icw = U8(cicw, s), ocw = U8(cocw, s), aicw_ = U8(aicw, s), aocw_ = U8(aocw, s);\n"
+"    uint fl = ocw >> 12, afl = aocw_ >> 12;\n"
+"    R[1] = unpackc(U8(f0c, (flags & 0x010) ? s : 0)); R[2] = unpackc(U8(f1c, (flags & 0x100) ? s : 0));\n"
+"    bool mux = (flags & 1) ? R[12].a >= 0.5 : ((int(R[12].a * 255.0) & 1) != 0);\n"
+"    float3 A = rd_rgb(R, icw >> 24), B = rd_rgb(R, icw >> 16), C = rd_rgb(R, icw >> 8), D = rd_rgb(R, icw);\n"
+"    float aA = rd_a(R, aicw_ >> 24), aB = rd_a(R, aicw_ >> 16), aC = rd_a(R, aicw_ >> 8), aD = rd_a(R, aicw_);\n"
+"    float3 pab = (fl & 2) ? dot(A, B).xxx : A * B, pcd = (fl & 1) ? dot(C, D).xxx : C * D;\n"
+"    float3 sum = (fl & 4) ? (mux ? pcd : pab) : pab + pcd;\n"
+"    uint m = fl & 0x38;\n"
+"    float3 ab = clamp(float3(map_out(pab.x, m), map_out(pab.y, m), map_out(pab.z, m)), -1, 1);\n"
+"    float3 cd = clamp(float3(map_out(pcd.x, m), map_out(pcd.y, m), map_out(pcd.z, m)), -1, 1);\n"
+"    float3 ms = clamp(float3(map_out(sum.x, m), map_out(sum.y, m), map_out(sum.z, m)), -1, 1);\n"
+"    float apab = aA * aB, apcd = aC * aD, asum = (afl & 4) ? (mux ? apcd : apab) : apab + apcd;\n"
+"    uint am = afl & 0x38;\n"
+"    float aab = clamp(map_out(apab, am), -1, 1), acd = clamp(map_out(apcd, am), -1, 1), ams = clamp(map_out(asum, am), -1, 1);\n"
+"    uint d;\n"
+"    d = (ocw >> 4) & 15; if (d) { R[d].rgb = ab; if (fl & 0x80) R[d].a = ab.z; }\n"
+"    d = ocw & 15; if (d) { R[d].rgb = cd; if (fl & 0x40) R[d].a = cd.z; }\n"
+"    d = (ocw >> 8) & 15; if (d) R[d].rgb = ms;\n"
+"    d = (aocw_ >> 4) & 15; if (d) R[d].a = aab;\n"
+"    d = aocw_ & 15; if (d) R[d].a = acd;\n"
+"    d = (aocw_ >> 8) & 15; if (d) R[d].a = ams;\n"
+"    R[0] = 0; }\n"
+"  float4 o;\n"
+"  if (fin.x || fin.y) {\n"
+"    uint ff = fin.y & 255; R[1] = unpackc(fin.z); R[2] = unpackc(fin.w);\n"
+"    float3 a = (ff & 0x40) ? 1.0 - R[5].rgb : R[5].rgb, b = (ff & 0x20) ? 1.0 - R[12].rgb : R[12].rgb;\n"
+"    R[14] = float4((ff & 0x80) ? saturate(a + b) : a + b, 0);\n"
+"    float3 E = rd_rgb(R, fin.y >> 24), F = rd_rgb(R, fin.y >> 16); R[15] = float4(E * F, 0);\n"
+"    float3 A = rd_rgb(R, fin.x >> 24), B = rd_rgb(R, fin.x >> 16), C = rd_rgb(R, fin.x >> 8), D = rd_rgb(R, fin.x);\n"
+"    o = float4(D + C * (1.0 - A) + B * A, rd_a(R, fin.y >> 8));\n"
+"  } else o = R[12];\n"
+"  o = saturate(o);\n"
+"  if (alpha_func) {\n"
+"    float a = round(o.a * 255.0), r = round(alpha_ref * 255.0); bool ok = true;\n"
+"    switch (alpha_func - 0x200) {\n"
+"      case 0: ok = false; break; case 1: ok = a < r; break; case 2: ok = a == r; break; case 3: ok = a <= r; break;\n"
+"      case 4: ok = a > r; break; case 5: ok = a != r; break; case 6: ok = a >= r; break; default: ok = true; break; }\n"
+"    if (!ok) discard; }\n"
+"  return o; }\n";
 
 /* A triangle covering the viewport (from the vertex id), sampling t0. */
 static const char *k_blit_hlsl =
@@ -200,6 +318,64 @@ static int device_up(void)
         ID3D11Device_CreateSamplerState(s_dev, &sd, &s_blit_point);
         if (!s_blit_vs || !s_blit_ps || !s_blit_linear || !s_blit_point) {
             fprintf(stderr, "[D3D11] blit resources failed\n");
+            return 0;
+        }
+    }
+    {
+        D3D11_INPUT_ELEMENT_DESC el[] = {
+            { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT,          0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "COLOR",    0, DXGI_FORMAT_B8G8R8A8_UNORM,     0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "COLOR",    1, DXGI_FORMAT_B8G8R8A8_UNORM,     1, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 5, DXGI_FORMAT_R32_FLOAT,          1, 4,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 6, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 8,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 7, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 8, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 40, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 9, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 56, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        };
+        D3D11_BUFFER_DESC bd = { (VB_BYTES / sizeof(Nv2aVertex)) * sizeof(Nv2aVertexEx),
+                                 D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
+                                 D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        D3D11_BUFFER_DESC cd = { (sizeof(RcConsts) + 15) & ~15u, D3D11_USAGE_DYNAMIC,
+                                 D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        if (!compile_src(k_rc_hlsl, "rc_vs", "vs_5_0", &vsb)
+            || !compile_src(k_rc_hlsl, "rc_ps", "ps_5_0", &psb))
+            return 0;
+        ID3D11Device_CreateVertexShader(s_dev, ID3D10Blob_GetBufferPointer(vsb),
+                                        ID3D10Blob_GetBufferSize(vsb), NULL, &s_rc_vs);
+        ID3D11Device_CreatePixelShader(s_dev, ID3D10Blob_GetBufferPointer(psb),
+                                       ID3D10Blob_GetBufferSize(psb), NULL, &s_rc_ps);
+        ID3D11Device_CreateInputLayout(s_dev, el, 10, ID3D10Blob_GetBufferPointer(vsb),
+                                       ID3D10Blob_GetBufferSize(vsb), &s_rc_layout);
+        ID3D10Blob_Release(vsb);
+        ID3D10Blob_Release(psb);
+        ID3D11Device_CreateBuffer(s_dev, &bd, NULL, &s_vbx);
+        ID3D11Device_CreateBuffer(s_dev, &cd, NULL, &s_rc_cb);
+        {
+            static const uint32_t white[6] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+                                               0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+            D3D11_SUBRESOURCE_DATA sd[6];
+            D3D11_TEXTURE2D_DESC td;
+            ID3D11Texture2D *t = NULL;
+            int f;
+            for (f = 0; f < 6; f++) { sd[f].pSysMem = &white[f]; sd[f].SysMemPitch = 4; sd[f].SysMemSlicePitch = 4; }
+            memset(&td, 0, sizeof td);
+            td.Width = td.Height = 1; td.MipLevels = 1; td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (SUCCEEDED(ID3D11Device_CreateTexture2D(s_dev, &td, sd, &t))) {
+                ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t, NULL, &s_white);
+                ID3D11Texture2D_Release(t);
+            }
+            td.ArraySize = 6; td.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+            if (SUCCEEDED(ID3D11Device_CreateTexture2D(s_dev, &td, sd, &t))) {
+                ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t, NULL, &s_white_cube);
+                ID3D11Texture2D_Release(t);
+            }
+        }
+        if (!s_rc_vs || !s_rc_ps || !s_rc_layout || !s_vbx || !s_rc_cb || !s_white || !s_white_cube) {
+            fprintf(stderr, "[D3D11] combiner pipeline creation failed\n");
             return 0;
         }
     }
@@ -598,11 +774,12 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
 /* ── textures ────────────────────────────────────────────────────────── */
 
 typedef struct {
-    uint32_t offset, w, h, pitch, color;
+    uint32_t offset, w, h, pitch, color, palette, cube;
     uint64_t hash;
     ID3D11Texture2D *tex;
     ID3D11ShaderResourceView *srv;
     unsigned last_use;
+    UINT mips;
 } TexEntry;
 
 #define MAX_TEX 512
@@ -610,6 +787,7 @@ static TexEntry s_tex[MAX_TEX];
 
 static uint32_t tex_bytes_estimate(const Nv2aTexture *t)
 {
+    if (t->cube && t->face_stride) return t->face_stride * 6;
     if (t->pitch) return t->pitch * t->height;
     return t->width * t->height * 4 > 0x400000u ? 0x400000u : t->width * t->height;
 }
@@ -628,10 +806,13 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
     if (!t->width || !t->height || t->width > 4096 || t->height > 4096)
         return NULL;
     h = sparse_hash(t->offset, tex_bytes_estimate(t));
+    if (t->palette)
+        h ^= sparse_hash(t->palette, 1024) * 31u;
     for (i = 0; i < MAX_TEX; i++) {
         TexEntry *c = &s_tex[i];
         if (c->tex && c->offset == t->offset && c->w == t->width && c->h == t->height
-            && c->pitch == t->pitch && c->color == t->color) { e = c; break; }
+            && c->pitch == t->pitch && c->color == t->color && c->palette == t->palette
+            && c->cube == (t->cube && t->face_stride ? 1u : 0u)) { e = c; break; }
         if (!c->tex) lru = c;
         else if (lru->tex && c->last_use < lru->last_use) lru = c;
     }
@@ -640,31 +821,44 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
         return e->srv;
     }
     {
-        uint32_t *px = scratch((size_t)t->width * t->height);
+        uint32_t cube = (t->cube && t->face_stride) ? 1u : 0u, faces = cube ? 6u : 1u, f;
+        size_t face_px = (size_t)t->width * t->height;
+        uint32_t *px = scratch(face_px * faces);
         D3D11_TEXTURE2D_DESC d;
-        if (!px || !nv2a_backend_decode_texture(t, px))
+        if (!px)
             return NULL;
+        for (f = 0; f < faces; f++) {
+            Nv2aTexture face = *t;
+            face.offset = t->offset + f * t->face_stride;
+            face.cube = 0;
+            if (!nv2a_backend_decode_texture(&face, px + f * face_px))
+                return NULL;
+        }
         if (!e) {
             e = lru;
             if (e->srv) ID3D11ShaderResourceView_Release(e->srv);
             if (e->tex) ID3D11Texture2D_Release(e->tex);
             memset(e, 0, sizeof *e);
             memset(&d, 0, sizeof d);
-            d.Width = t->width; d.Height = t->height; d.MipLevels = 0; d.ArraySize = 1;
+            d.Width = t->width; d.Height = t->height; d.MipLevels = 0; d.ArraySize = faces;
             d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
             d.Usage = D3D11_USAGE_DEFAULT;
             d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-            d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS | (cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0);
             if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &e->tex))) {
                 memset(e, 0, sizeof *e);
                 return NULL;
             }
             ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)e->tex, NULL, &e->srv);
             e->offset = t->offset; e->w = t->width; e->h = t->height;
-            e->pitch = t->pitch; e->color = t->color;
+            e->pitch = t->pitch; e->color = t->color; e->palette = t->palette; e->cube = cube;
+            ID3D11Texture2D_GetDesc(e->tex, &d);
+            e->mips = d.MipLevels;
         }
-        ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)e->tex, 0, NULL,
-                                              px, t->width * 4, 0);
+        for (f = 0; f < faces; f++)
+            ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)e->tex,
+                                                  f * e->mips, NULL,
+                                                  px + f * face_px, t->width * 4, 0);
         ID3D11DeviceContext_GenerateMips(s_ctx, e->srv);
         e->hash = h;
         e->last_use = ++s_clock;
@@ -819,7 +1013,8 @@ static D3D11_TEXTURE_ADDRESS_MODE map_addr(uint32_t a)
 static ID3D11SamplerState *sampler_state(const Nv2aTexture *t)
 {
     uint32_t mag = (t->filter >> 24) & 0xF;
-    uint32_t key[6] = { t->addr_u, t->addr_v, mag == 1 ? 1u : 0u, 0, 0, 0 };
+    uint32_t key[6] = { t->addr_u, t->addr_v, mag == 1 ? 1u : 0u,
+                        t->border ? t->border_color : 0u, t->border, 0 };
     ID3D11SamplerState *s;
     D3D11_SAMPLER_DESC d;
     if ((s = (ID3D11SamplerState *)state_lookup(s_samp_cache, key)))
@@ -829,6 +1024,12 @@ static ID3D11SamplerState *sampler_state(const Nv2aTexture *t)
     d.AddressU = map_addr(t->addr_u);
     d.AddressV = map_addr(t->addr_v);
     d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    if (t->border) {
+        d.BorderColor[0] = ((t->border_color >> 16) & 0xFF) / 255.0f;
+        d.BorderColor[1] = ((t->border_color >> 8) & 0xFF) / 255.0f;
+        d.BorderColor[2] = (t->border_color & 0xFF) / 255.0f;
+        d.BorderColor[3] = (t->border_color >> 24) / 255.0f;
+    }
     d.MaxLOD = D3D11_FLOAT32_MAX;
     d.ComparisonFunc = D3D11_COMPARISON_NEVER;
     if (FAILED(ID3D11Device_CreateSamplerState(s_dev, &d, &s)))
@@ -866,19 +1067,150 @@ static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
     s_t_clear += qpc() - t0;
 }
 
+/* Copy n vertices of `stride` bytes into a dynamic ring buffer; returns the
+ * byte offset they landed at, or ~0u. */
+static UINT vb_put(ID3D11Buffer *vb, UINT *pos, UINT cap, const void *src, UINT bytes)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    D3D11_MAP mode = D3D11_MAP_WRITE_NO_OVERWRITE;
+    UINT at;
+    if (*pos + bytes > cap) { *pos = 0; mode = D3D11_MAP_WRITE_DISCARD; }
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)vb, 0, mode, 0, &m)))
+        return ~0u;
+    memcpy((uint8_t *)m.pData + *pos, src, bytes);
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)vb, 0);
+    at = *pos;
+    *pos += (bytes + 15) & ~15u;
+    return at;
+}
+
+static void set_output_state(const Nv2aRenderState *r)
+{
+    ID3D11BlendState *bs = blend_state(r);
+    ID3D11DepthStencilState *ds;
+    float bf[4] = { ((r->blend_color >> 16) & 0xFF) / 255.0f, ((r->blend_color >> 8) & 0xFF) / 255.0f,
+                    (r->blend_color & 0xFF) / 255.0f, ((r->blend_color >> 24) & 0xFF) / 255.0f };
+    if ((r->blend_src == 0x8003 || r->blend_src == 0x8004
+         || r->blend_dst == 0x8003 || r->blend_dst == 0x8004))
+        bf[0] = bf[1] = bf[2] = bf[3];
+    ID3D11DeviceContext_OMSetBlendState(s_ctx, bs, bf, 0xFFFFFFFFu);
+    ds = depth_state(r, s_bound_zt != NULL);
+    ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, ds, r->stencil_ref & 0xFF);
+}
+
+static unsigned long long s_stat_rc_draws;
+
+/* The register-combiner path: two vertex streams, four stages. */
+static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
+{
+    const Nv2aRenderState *r = b->state;
+    const Nv2aCombiner *rc = b->combiner;
+    D3D11_MAPPED_SUBRESOURCE m;
+    RcConsts k;
+    ID3D11ShaderResourceView *srv2[4], *srvc[4];
+    ID3D11SamplerState *ss[4];
+    uint32_t done = 0;
+    int st;
+    LONGLONG tt;
+
+    memset(&k, 0, sizeof k);
+    k.inv_rt[0] = 2.0f / (float)s_bound_rt->w;
+    k.inv_rt[1] = 2.0f / (float)s_bound_rt->h;
+    k.aa[0] = (float)(s->aa_sx ? s->aa_sx : 1);
+    k.aa[1] = (float)(s->aa_sy ? s->aa_sy : 1);
+    k.zscale_inv = 1.0f / (r->depth_max > 1.0f ? r->depth_max : 16777215.0f);
+    k.alpha_func = r->alpha_test_enable ? (r->alpha_func ? r->alpha_func : 0x207) : 0;
+    k.alpha_ref = (float)(r->alpha_ref & 0xFF) / 255.0f;
+    memcpy(k.cicw, rc->color_icw, sizeof k.cicw);
+    memcpy(k.aicw, rc->alpha_icw, sizeof k.aicw);
+    memcpy(k.cocw, rc->color_ocw, sizeof k.cocw);
+    memcpy(k.aocw, rc->alpha_ocw, sizeof k.aocw);
+    memcpy(k.f0, rc->factor0, sizeof k.f0);
+    memcpy(k.f1, rc->factor1, sizeof k.f1);
+    k.final0 = rc->final0; k.final1 = rc->final1;
+    k.final_c0 = rc->final_c0; k.final_c1 = rc->final_c1;
+    k.control = rc->control; k.stage_program = rc->stage_program;
+    k.fog_color = b->fog_color; k.clip_plane_mode = b->clip_plane_mode;
+
+    tt = qpc();
+    for (st = 0; st < 4; st++) {
+        const Nv2aTexture *t = b->stages[st];
+        uint32_t mode = (rc->stage_program >> (st * 5)) & 0x1F;
+        ID3D11ShaderResourceView *v = NULL;
+        srv2[st] = s_white;
+        srvc[st] = s_white_cube;
+        ss[st] = s_blit_linear;
+        if (!t || mode == 0 || mode > 3)
+            continue;                       /* no texture read by this stage */
+        v = texture_srv(t);
+        if (!v)
+            continue;                       /* samples white, as on the CPU path */
+        ss[st] = sampler_state(t);
+        k.tex_scale[st][3] = 1.0f;
+        if (t->cube && t->face_stride && !target_find(t->offset)) {
+            srvc[st] = v;
+            k.tex_scale[st][2] = 1.0f;
+        } else {
+            srv2[st] = v;
+            k.tex_scale[st][0] = t->texel_coords ? 1.0f / (float)t->width : 1.0f;
+            k.tex_scale[st][1] = t->texel_coords ? 1.0f / (float)t->height : 1.0f;
+        }
+    }
+    s_t_tex += qpc() - tt;
+
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_rc_cb, 0,
+                                       D3D11_MAP_WRITE_DISCARD, 0, &m)))
+        return;
+    memcpy(m.pData, &k, sizeof k);
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_rc_cb, 0);
+
+    ID3D11DeviceContext_IASetInputLayout(s_ctx, s_rc_layout);
+    ID3D11DeviceContext_VSSetShader(s_ctx, s_rc_vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s_ctx, s_rc_ps, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
+    ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
+    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 4, srv2);
+    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 4, 4, srvc);
+    ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 4, ss);
+    set_output_state(r);
+
+    while (done < b->count) {
+        UINT cap_v = (VB_BYTES / sizeof(Nv2aVertex)) / 3 * 3 - 6;
+        UINT n = b->count - done;
+        UINT o0, o1, strides[2] = { sizeof(Nv2aVertex), sizeof(Nv2aVertexEx) }, offs[2];
+        ID3D11Buffer *vbs[2] = { s_vb, s_vbx };
+        if (n > cap_v) n = cap_v;
+        o0 = vb_put(s_vb, &s_vb_pos, VB_BYTES, b->vertices + done, n * sizeof(Nv2aVertex));
+        o1 = vb_put(s_vbx, &s_vbx_pos, (VB_BYTES / sizeof(Nv2aVertex)) * sizeof(Nv2aVertexEx),
+                    b->ex + done, n * sizeof(Nv2aVertexEx));
+        if (o0 == ~0u || o1 == ~0u)
+            return;
+        offs[0] = o0; offs[1] = o1;
+        ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 2, vbs, strides, offs);
+        ID3D11DeviceContext_Draw(s_ctx, n, 0);
+        done += n;
+    }
+    s_stat_rc_draws++;
+}
+
 static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
 {
     const Nv2aRenderState *r = b->state;
     D3D11_MAPPED_SUBRESOURCE m;
     Consts k;
     ID3D11ShaderResourceView *srv = NULL;
-    ID3D11BlendState *bs;
-    ID3D11DepthStencilState *ds;
     uint32_t done = 0;
     LONGLONG t0 = qpc(), tt;
+    static int no_rc = -1;
 
     if (!b->count || !device_up() || !bind_surface(s, r->zeta_va))
         return;
+    if (no_rc < 0)
+        no_rc = getenv("VH_NO_RC") != NULL;
+    if (b->ex && b->combiner && !no_rc) {
+        draw_rc(s, b);
+        goto done_draw;
+    }
     memset(&k, 0, sizeof k);
     k.inv_rt[0] = 2.0f / (float)s_bound_rt->w;
     k.inv_rt[1] = 2.0f / (float)s_bound_rt->h;
@@ -889,6 +1221,8 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     k.alpha_ref = (float)(r->alpha_ref & 0xFF) / 255.0f;
     tt = qpc();
     srv = b->texture ? texture_srv(b->texture) : NULL;
+    if (srv && b->texture->cube && b->texture->face_stride && !target_find(b->texture->offset))
+        srv = NULL;                     /* a cube map: this path samples 2D only */
     s_t_tex += qpc() - tt;
     if (srv) {
         ID3D11SamplerState *ss = sampler_state(b->texture);
@@ -905,33 +1239,25 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         memcpy(m.pData, &k, sizeof k);
         ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_cb, 0);
     }
-    bs = blend_state(r);
-    {
-        float bf[4] = { ((r->blend_color >> 16) & 0xFF) / 255.0f, ((r->blend_color >> 8) & 0xFF) / 255.0f,
-                        (r->blend_color & 0xFF) / 255.0f, ((r->blend_color >> 24) & 0xFF) / 255.0f };
-        if ((r->blend_src == 0x8003 || r->blend_src == 0x8004
-             || r->blend_dst == 0x8003 || r->blend_dst == 0x8004))
-            bf[0] = bf[1] = bf[2] = bf[3];
-        ID3D11DeviceContext_OMSetBlendState(s_ctx, bs, bf, 0xFFFFFFFFu);
-    }
-    ds = depth_state(r, s_bound_zt != NULL);
-    ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, ds, r->stencil_ref & 0xFF);
+    ID3D11DeviceContext_IASetInputLayout(s_ctx, s_layout);
+    ID3D11DeviceContext_VSSetShader(s_ctx, s_vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s_ctx, s_ps, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 0, 1, &s_cb);
+    ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 0, 1, &s_cb);
+    set_output_state(r);
 
     while (done < b->count) {
-        const UINT vsz = sizeof(Nv2aVertex);
-        UINT max_verts = (VB_BYTES / vsz) / 3 * 3;
-        UINT n = b->count - done;
-        D3D11_MAP mode = D3D11_MAP_WRITE_NO_OVERWRITE;
-        if (n > max_verts) n = max_verts;
-        if ((s_vb_pos + n) * vsz > VB_BYTES) { s_vb_pos = 0; mode = D3D11_MAP_WRITE_DISCARD; }
-        if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, mode, 0, &m)))
+        UINT cap_v = (VB_BYTES / sizeof(Nv2aVertex)) / 3 * 3 - 6;
+        UINT n = b->count - done, o, stride = sizeof(Nv2aVertex);
+        if (n > cap_v) n = cap_v;
+        o = vb_put(s_vb, &s_vb_pos, VB_BYTES, b->vertices + done, n * sizeof(Nv2aVertex));
+        if (o == ~0u)
             return;
-        memcpy((uint8_t *)m.pData + (size_t)s_vb_pos * vsz, b->vertices + done, (size_t)n * vsz);
-        ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_vb, 0);
-        ID3D11DeviceContext_Draw(s_ctx, n, s_vb_pos);
-        s_vb_pos += n;
+        ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_vb, &stride, &o);
+        ID3D11DeviceContext_Draw(s_ctx, n, 0);
         done += n;
     }
+done_draw:
     s_last_drawn = s_bound_rt;
     s_stat_draws++;
     s_stat_tris += b->count / 3;
@@ -1090,11 +1416,12 @@ static void be_flip(void)
         QueryPerformanceFrequency(&f);
         ms = 1000.0 / (double)f.QuadPart / nf;
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
-                " | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
+                " | rc %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
-                (now - t0) / 1000.0, s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
+                (now - t0) / 1000.0, s_stat_rc_draws, s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
+        s_stat_rc_draws = 0;
         t0 = now;
     }
 }

@@ -121,6 +121,8 @@ def main():
     ap.add_argument("--callers", default="strchr,RtlQueryPerformanceCounter,kernel_clock_ms,"
                     "memmove,NtWriteFile,lit_color,fetch_attr,sparse_hash",
                     help="functions whose callers are reported for the --stacks thread")
+    ap.add_argument("--dump-stacks", action="store_true",
+                    help="print every thread's symbolised stack once and exit (hang diagnosis)")
     ap.add_argument("--launch", metavar="LOG",
                     help="start build/Release/GabrielRecomp.exe (env as given), stderr+stdout to LOG,"
                          " and kill it after sampling")
@@ -148,6 +150,9 @@ def main():
     dbghelp.SymSetOptions(0x2 | 0x4 | 0x10)  # UNDNAME | DEFERRED_LOADS | LOAD_LINES
     if not dbghelp.SymInitialize(hproc, None, True):
         print("SymInitialize failed", ctypes.get_last_error())
+    if a.dump_stacks:
+        dump_all_stacks(proc, hproc)
+        return
     stacks = collections.Counter()            # tuple(pc...) for the --stacks thread
     fta = ctypes.cast(dbghelp.SymFunctionTableAccess64, ctypes.c_void_p)
     gmb = ctypes.cast(dbghelp.SymGetModuleBase64, ctypes.c_void_p)
@@ -236,6 +241,36 @@ def report(a, pid, hproc, samples, starts, cpu0, cpu1, wall, sweeps):
             if f.startswith(WAIT_NAMES):
                 continue
             print("  %5.1f%%  %s" % (100.0 * k / max(busy, 1), f))
+
+
+def dump_all_stacks(proc, hproc):
+    fta = ctypes.cast(dbghelp.SymFunctionTableAccess64, ctypes.c_void_p)
+    gmb = ctypes.cast(dbghelp.SymGetModuleBase64, ctypes.c_void_p)
+    ctx_raw = ctypes.create_string_buffer(1232 + 16)
+    ctx = (ctypes.addressof(ctx_raw) + 15) & ~15
+    for t in proc.threads():
+        h = k32.OpenThread(THREAD_ACCESS, False, t.id)
+        if not h:
+            continue
+        start = thread_start(h)
+        k32.SuspendThread(h)
+        ctypes.c_uint32.from_address(ctx + 0x30).value = CONTEXT_FULL
+        pcs = []
+        if k32.GetThreadContext(h, ctx):
+            f = STACKFRAME64()
+            f.AddrPC.Offset = ctypes.c_uint64.from_address(ctx + 0xF8).value; f.AddrPC.Mode = 3
+            f.AddrStack.Offset = ctypes.c_uint64.from_address(ctx + 0x98).value; f.AddrStack.Mode = 3
+            f.AddrFrame.Offset = ctypes.c_uint64.from_address(ctx + 0xA0).value; f.AddrFrame.Mode = 3
+            while len(pcs) < 24 and dbghelp.StackWalk64(0x8664, hproc, h, ctypes.byref(f), ctx,
+                                                      None, fta, gmb, None):
+                if not f.AddrPC.Offset:
+                    break
+                pcs.append(f.AddrPC.Offset)
+        k32.ResumeThread(h)
+        k32.CloseHandle(h)
+        print("\n-- thread %d (%s) cpu %.1fs" % (t.id, sym_of(start), t.user_time + t.system_time))
+        for pc in pcs:
+            print("     %s" % sym_of(pc))
 
 
 def report_callers(a, stacks):
