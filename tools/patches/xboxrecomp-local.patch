@@ -115,7 +115,7 @@ index 87788ed..2a9aa62 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..a5ccdbd 100644
+index 57e8f8e..ae2603d 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
@@ -138,7 +138,40 @@ index 57e8f8e..a5ccdbd 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1942,28 +1946,75 @@ static int ffp_flip_normals(void)
+@@ -1909,10 +1913,11 @@ static int batch_is_ffp(void)
+  *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
+  * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
+  *
++ * The full model (specular, spot cones, colour-material sources, skinning)
++ * is ffp_light() below.
+  * ponytail: normals go through the model-view matrix itself rather than the
+- * inverse transpose (exact for rotations and uniform scale), no specular, no
+- * spot cones, no back-face colours, no skinning. Add them when a mesh looks
+- * wrong rather than dark. */
++ * inverse model-view (equal up to scale for rotations and uniform scale; the
++ * normal is renormalised), no back-face colours. */
+ #define NV_LIGHTS 8
+ 
+ /* RECOMP_STRIP_ALT_WINDING, off by default: emit every odd triangle of a
+@@ -1931,8 +1936,15 @@ static int strip_alt_winding(void)
+     return on;
+ }
+ 
+-/* RECOMP_FFP_FLIP_NORMALS: a compatibility option, off by default. See
+- * lit_color(). */
++/* RECOMP_FFP_FLIP_NORMALS: a compatibility option, off by default: light
++ * the side the viewer sees. Some meshes carry normals that face away from
++ * the camera (X-Men Legends' streets and sidewalks: authentic file data,
++ * drawn with culling off), and lighting them as stored leaves only the
++ * light's ambient term -- black ground. Flipping a normal that points away
++ * from the eye is two-sided lighting with the back material equal to the
++ * front one. This is NOT hardware behaviour (it applies even with
++ * NV097_SET_TWO_SIDE_LIGHT_EN off), so a game project turns it on only for
++ * meshes it has seen need it. ponytail: per vertex, not per face. */
+ static int ffp_flip_normals(void)
+ {
+     static int on = -1;
+@@ -1942,99 +1954,338 @@ static int ffp_flip_normals(void)
      return on;
  }
  
@@ -203,22 +236,69 @@ index 57e8f8e..a5ccdbd 100644
 +    }
 +}
 +
-+/* e/n: the vertex's eye-space position and unit normal (ffp_vertex). */
-+static int lit_color(uint32_t index, const float e[4], const float n_in[3], float out[4])
++/* Fixed-function lighting, as xemu's vsh-ff.c (hardware-checked by its
++ * nv2a tests): e/n are the vertex's eye-space position and unit normal.
++ * SET_COLOR_MATERIAL (0x0298) picks, per term, the material (0) or the
++ * vertex diffuse (1) / specular (2) colour: emission bits 0-1, ambient 2-3,
++ * diffuse 4-5, specular 6-7. Lights are 0x1000 + 0x80*i: ambient +0x00,
++ * diffuse +0x0C, specular +0x18, range +0x24, infinite half vector +0x28,
++ * infinite direction +0x34, spot falloff +0x40, spot direction +0x4C,
++ * local position +0x5C, attenuation +0x68; kind 1 infinite, 2 local,
++ * 3 spot. The specular factor is the hardware's rational approximation
++ * (x + L) / (M x + N) of the power curve, x = N.H, (L, M, N) from
++ * SET_SPECULAR_PARAMS (0x09E0). Writes oD0 and the lit part of oD1. */
++static void ffp_light(const float e[4], const float n[3], const float dv[4],
++                      const float sv[4], float d0[4], float d1[4])
  {
 -    const float *mv = (const float *)&s_reg[0x0480 / 4];
 -    float pos[4], nrm[4], vc[4], e[3], n[3], len;
-+    float vc[4], n[3];
      uint32_t mask = s_reg[0x03BC / 4], colmat = s_reg[0x0298 / 4];
-     int i, have_vc;
+-    int i, have_vc;
++    uint32_t emi_src = colmat & 3, amb_src = (colmat >> 2) & 3;
++    uint32_t dif_src = (colmat >> 4) & 3, spc_src = (colmat >> 6) & 3;
++    int local_eye = (s_reg[0x0294 / 4] >> 16) & 1;
++    const float one[4] = { 1, 1, 1, 1 };
++    const float *srcs[3] = { one, dv, sv };
++    float sa[3], me[3], vpeye[3] = { 0, 0, 0 }, tpos[3], sL, sM, sN;
++    int i, k;
  
 -    if (!s_reg[0x0314 / 4] || !s_gpu.attr[2].size)
 -        return 0;
 -    if (!fetch_attr(&s_gpu.attr[0], index, pos)
 -     || !fetch_attr(&s_gpu.attr[2], index, nrm))
 -        return 0;
-     have_vc = fetch_attr(color_attr(), index, vc);
--
+-    have_vc = fetch_attr(color_attr(), index, vc);
++    for (k = 0; k < 3; k++) {
++        sa[k] = reg_f(0x0A10 + 4 * k);
++        me[k] = reg_f(0x03A8 + 4 * k);
++    }
++    if (emi_src == 0 || amb_src == 0) {
++        const float *added = emi_src ? srcs[emi_src < 3 ? emi_src : 0]
++                           : amb_src ? srcs[amb_src < 3 ? amb_src : 0] : NULL;
++        for (k = 0; k < 3; k++)
++            d0[k] = sa[k] + (added ? added[k] * me[k] : 0.0f);
++    } else {
++        const float *es = srcs[emi_src < 3 ? emi_src : 0], *as = srcs[amb_src < 3 ? amb_src : 0];
++        for (k = 0; k < 3; k++)
++            d0[k] = es[k] + as[k] * me[k];
++    }
++    d0[3] = dif_src == 1 ? dv[3] : dif_src == 2 ? sv[3] : reg_f(0x03B4);
++    d1[0] = d1[1] = d1[2] = 0.0f;
++    d1[3] = sv[3];
++
++    {
++        float iw = e[3] != 0.0f ? 1.0f / e[3] : 1.0f;
++        for (k = 0; k < 3; k++) tpos[k] = e[k] * iw;
++    }
++    if (local_eye) {
++        float ew = reg_f(0x0A5C), len;
++        ew = ew != 0.0f ? ew : 1.0f;
++        for (k = 0; k < 3; k++) vpeye[k] = reg_f(0x0A50 + 4 * k) / ew - tpos[k];
++        len = sqrtf(vpeye[0] * vpeye[0] + vpeye[1] * vpeye[1] + vpeye[2] * vpeye[2]);
++        if (len > 1e-8f) for (k = 0; k < 3; k++) vpeye[k] /= len;
++    }
++    sL = reg_f(0x09E0); sM = reg_f(0x09E4); sN = reg_f(0x09E8);
+ 
 -    for (i = 0; i < 3; i++) {
 -        e[i] = mv[4 * i] * pos[0] + mv[4 * i + 1] * pos[1]
 -             + mv[4 * i + 2] * pos[2] + mv[4 * i + 3];
@@ -227,14 +307,114 @@ index 57e8f8e..a5ccdbd 100644
 -    }
 -    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
 -    if (len > 1e-8f) { n[0] /= len; n[1] /= len; n[2] /= len; }
-+    n[0] = n_in[0]; n[1] = n_in[1]; n[2] = n_in[2];
-     /* Optional (RECOMP_FFP_FLIP_NORMALS): light the side the viewer sees.
-      * Some meshes carry normals that face away from the camera (X-Men
-      * Legends' streets and sidewalks: authentic file data, drawn with culling
-@@ -2022,19 +2073,153 @@ static int lit_color(uint32_t index, float out[4])
-     return 1;
- }
+-    /* Optional (RECOMP_FFP_FLIP_NORMALS): light the side the viewer sees.
+-     * Some meshes carry normals that face away from the camera (X-Men
+-     * Legends' streets and sidewalks: authentic file data, drawn with culling
+-     * off), and lighting them as stored leaves only the light's ambient term
+-     * -- black ground. Flipping a normal that points away from the eye is
+-     * two-sided lighting with the back material equal to the front one.
+-     * This is NOT hardware behaviour: it applies even when the title left
+-     * two-sided lighting off (NV097_SET_TWO_SIDE_LIGHT_EN, method 0x17C4,
+-     * which X-Men Legends writes as 0), and how the hardware makes such a mesh
+-     * look right is not established. So it is a compatibility option a game
+-     * project turns on for meshes it has seen need it, and off otherwise, so
+-     * it cannot change how any other title is lit.
+-     * ponytail: per vertex, not per face; exact for flat ground, a vertex on
+-     * a silhouette may pick the other side. */
+-    if (ffp_flip_normals() && n[0] * e[0] + n[1] * e[1] + n[2] * e[2] > 0.0f) {
+-        n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2];
+-    }
+-
+-    out[0] = reg_f(0x0A10); out[1] = reg_f(0x0A14); out[2] = reg_f(0x0A18);
+     for (i = 0; i < NV_LIGHTS; i++) {
+         uint32_t kind = (mask >> (2 * i)) & 3, b = 0x1000 + (uint32_t)i * 0x80;
+-        float l[3], att = 1.0f, ndl, amb[3], dif[3];
+-        int k;
++        float att = 1.0f, ndl, ndh, pf = 0.0f, l[3], h[3], len;
++        const float *as = srcs[amb_src < 3 ? amb_src : 0];
++        const float *ds = srcs[dif_src < 3 ? dif_src : 0];
++        const float *ss = srcs[spc_src < 3 ? spc_src : 0];
  
+         if (!kind)
+             continue;
+         if (kind == 1) {                                    /* infinite */
+-            l[0] = reg_f(b + 0x34); l[1] = reg_f(b + 0x38); l[2] = reg_f(b + 0x3C);
++            for (k = 0; k < 3; k++) l[k] = reg_f(b + 0x34 + 4 * k);
++            len = sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
++            if (len > 1e-8f) for (k = 0; k < 3; k++) l[k] /= len;
++            if (local_eye) {
++                for (k = 0; k < 3; k++) h[k] = l[k] + vpeye[k];
++                len = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
++                if (len > 1e-8f) for (k = 0; k < 3; k++) h[k] /= len;
++            } else {
++                for (k = 0; k < 3; k++) h[k] = reg_f(b + 0x28 + 4 * k);
++            }
+         } else {                                            /* local / spot */
+-            float d;
+-            l[0] = reg_f(b + 0x5C) - e[0];
+-            l[1] = reg_f(b + 0x60) - e[1];
+-            l[2] = reg_f(b + 0x64) - e[2];
++            float d, range = reg_f(b + 0x24), at;
++            for (k = 0; k < 3; k++) l[k] = reg_f(b + 0x5C + 4 * k) - tpos[k];
+             d = sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+-            if (d > reg_f(b + 0x24) && reg_f(b + 0x24) > 0.0f)
++            if (range > 0.0f && d > range)
+                 continue;                                   /* out of range */
+-            if (d > 1e-8f) { l[0] /= d; l[1] /= d; l[2] /= d; }
+-            att = reg_f(b + 0x68) + reg_f(b + 0x6C) * d + reg_f(b + 0x70) * d * d;
+-            att = att > 1e-8f ? 1.0f / att : 1.0f;
++            if (d > 1e-8f) for (k = 0; k < 3; k++) l[k] /= d;
++            at = reg_f(b + 0x68) + reg_f(b + 0x6C) * d + reg_f(b + 0x70) * d * d;
++            att = at != 0.0f ? 1.0f / at : 1.0f;
++            for (k = 0; k < 3; k++) h[k] = l[k] + vpeye[k];
++            len = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
++            if (len > 1e-8f) for (k = 0; k < 3; k++) h[k] /= len;
++            if (kind == 3) {                                /* spot cone */
++                float sd = reg_f(b + 0x4C) * l[0] + reg_f(b + 0x50) * l[1]
++                         + reg_f(b + 0x54) * l[2] + reg_f(b + 0x58);
++                if (sd <= 0.0f) {
++                    att = 0.0f;
++                } else if (sd < 1.0f) {
++                    float fL = reg_f(b + 0x40), fM = reg_f(b + 0x44), fN = reg_f(b + 0x48), f = 0.0f;
++                    if (sd > -fL) {
++                        float den = fM * sd + fN;
++                        if (den == 0.0f) f = 1.0f;
++                        else if (den > 0.0f) {
++                            f = (sd + fL) / den;
++                            f = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
++                        }
++                    }
++                    att *= f;
++                }
++            }
+         }
+         ndl = n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
+         if (ndl < 0.0f) ndl = 0.0f;
++        ndh = n[0] * h[0] + n[1] * h[1] + n[2] * h[2];
++        if (ndh < 0.0f) ndh = 0.0f;
++        if (ndl > 0.0f && ndh > -sL) {
++            float den = sM * ndh + sN;
++            if (den == 0.0f) pf = 10000.0f;
++            else if (den > 0.0f) {
++                pf = (ndh + sL) / den;
++                pf = pf < 0.0f ? 0.0f : pf > 10000.0f ? 10000.0f : pf;
++            }
++        }
+         for (k = 0; k < 3; k++) {
+-            amb[k] = reg_f(b + 0x00 + 4 * k);
+-            dif[k] = reg_f(b + 0x0C + 4 * k);
+-            /* COLOR_MATERIAL: 1 in the ambient (bits 2-3) or diffuse (bits
+-             * 4-5) field takes that material colour from the vertex. */
+-            if (have_vc && ((colmat >> 2) & 3) == 1) amb[k] *= vc[k];
+-            if (have_vc && ((colmat >> 4) & 3) == 1) dif[k] *= vc[k];
+-            out[k] += att * (amb[k] + dif[k] * ndl);
++            d0[k] += as[k] * reg_f(b + 0x00 + 4 * k) * att;
++            d0[k] += ds[k] * reg_f(b + 0x0C + 4 * k) * att * ndl;
++            d1[k] += ss[k] * reg_f(b + 0x18 + 4 * k) * att * pf;
++        }
++    }
++}
++
 +/* Fixed-function texture-coordinate generation and texture matrices, as
 + * xemu's vsh-ff.c: per stage and per component (S,T,R,Q) SET_TEXGEN_*
 + * (0x03C0 + 16*stage + 4*comp) selects the attribute itself (0), eye-linear
@@ -335,10 +515,14 @@ index 57e8f8e..a5ccdbd 100644
 +                    s_texgen_stats[4], s_texgen_stats[5], s_texgen_stats[6],
 +                    mv[0], mv[1], mv[2], mv[4], mv[5], mv[6], iv[0], iv[1], iv[2], iv[4], iv[5], iv[6]);
 +            memset(s_texgen_stats, 0, sizeof s_texgen_stats);
-+        }
-+    }
-+}
-+
+         }
+     }
+-    out[3] = (have_vc && ((colmat >> 4) & 3) == 1) ? vc[3] : reg_f(0x03B4);
+-    for (i = 0; i < 4; i++)
+-        out[i] = out[i] < 0.0f ? 0.0f : out[i] > 1.0f ? 1.0f : out[i];
+-    return 1;
+ }
+ 
  /* One fixed-function vertex, in the shape a vertex program produces. */
  static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
  {
@@ -390,20 +574,58 @@ index 57e8f8e..a5ccdbd 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2049,14 +2234,50 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2300,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
      out->pos[2] = clip[2] / w + off[2];
      out->pos[3] = w;
  
 -    if (!lit_color(index, c) && !fetch_attr(color_attr(), index, c))
-+    if (!(lit && have_n && lit_color(index, e, n, c)) && !fetch_attr(color_attr(), index, c))
-         c[0] = c[1] = c[2] = c[3] = 1.0f;
-     for (i = 0; i < 4; i++)
-         out->d0[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
-+    /* Lighting off: the vertex's specular colour passes through to oD1, which
-+     * the combiners can read (v1). ponytail: lit specular is not computed. */
-+    if (!s_reg[0x0314 / 4] && fetch_attr(&s_gpu.attr[4], index, c))
-+        for (i = 0; i < 4; i++)
-+            out->d1[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
+-        c[0] = c[1] = c[2] = c[3] = 1.0f;
+-    for (i = 0; i < 4; i++)
+-        out->d0[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
++    /* Colours (xemu vsh-ff.c / vsh.c): lit or the vertex's own, then
++     * SET_SPECULAR_ENABLE (0x03B8) and SET_LIGHT_CONTROL (0x0294: bit 0
++     * separate specular, bit 17 alpha from material specular) decide what
++     * reaches oD1 -- (0,0,0,1) with specular off; with it on but not
++     * separate, the lit specular is folded into oD0 and oD1 is the vertex
++     * specular. */
++    {
++        float dv[4], sv[4], d0[4], d1[4];
++        uint32_t lc = s_reg[0x0294 / 4];
++        int lighting = s_reg[0x0314 / 4] != 0;
++        if (!fetch_attr(color_attr(), index, dv))
++            dv[0] = dv[1] = dv[2] = dv[3] = 1.0f;
++        if (!fetch_attr(&s_gpu.attr[4], index, sv)) {
++            sv[0] = sv[1] = sv[2] = 0.0f; sv[3] = 1.0f;
++        }
++        (void)lit;
++        if (lighting && have_n) {
++            float nl[3] = { n[0], n[1], n[2] };
++            /* RECOMP_FFP_FLIP_NORMALS (compatibility option, see its
++             * definition): light the side the viewer sees. */
++            if (ffp_flip_normals() && nl[0] * e[0] + nl[1] * e[1] + nl[2] * e[2] > 0.0f) {
++                nl[0] = -nl[0]; nl[1] = -nl[1]; nl[2] = -nl[2];
++            }
++            ffp_light(e, nl, dv, sv, d0, d1);
++        } else {
++            memcpy(d0, dv, sizeof d0);
++            memcpy(d1, sv, sizeof d1);
++        }
++        if (!s_reg[0x03B8 / 4]) {
++            d1[0] = d1[1] = d1[2] = 0.0f; d1[3] = 1.0f;
++        } else {
++            if (!(lc & 1)) {
++                if (lighting && have_n)
++                    for (i = 0; i < 3; i++) d0[i] += d1[i];
++                memcpy(d1, sv, sizeof d1);
++            }
++            if (!(lc & (1u << 17)))
++                d1[3] = 1.0f;
++        }
++        for (i = 0; i < 4; i++) {
++            out->d0[i] = d0[i] < 0.0f ? 0.0f : d0[i] > 1.0f ? 1.0f : d0[i];
++            out->d1[i] = d1[i] < 0.0f ? 0.0f : d1[i] > 1.0f ? 1.0f : d1[i];
++        }
++    }
  
      fetch_attr(texcoord_attr(), index, out->tex[0]);
      for (st = 1; st < 4; st++)
@@ -442,7 +664,7 @@ index 57e8f8e..a5ccdbd 100644
      return 1;
  }
  
-@@ -2162,6 +2383,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2484,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -456,7 +678,7 @@ index 57e8f8e..a5ccdbd 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2416,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2517,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -491,7 +713,7 @@ index 57e8f8e..a5ccdbd 100644
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2452,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2553,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -543,7 +765,7 @@ index 57e8f8e..a5ccdbd 100644
      note_drawn();
  }
  
-@@ -3341,9 +3606,38 @@ static void raster_batch_program(void)
+@@ -3341,9 +3707,38 @@ static void raster_batch_program(void)
  
      if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
          return;
@@ -585,7 +807,7 @@ index 57e8f8e..a5ccdbd 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +3901,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +4002,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -602,7 +824,7 @@ index 57e8f8e..a5ccdbd 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3667,6 +3971,19 @@ static void draw_primitive(void)
+@@ -3667,6 +4072,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -622,7 +844,7 @@ index 57e8f8e..a5ccdbd 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +4018,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4119,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -636,7 +858,7 @@ index 57e8f8e..a5ccdbd 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +4791,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +4892,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval

@@ -286,3 +286,20 @@ Profile (`logs/prof47.txt`) then showed `ffp_eye` + `ffp_texcoords` at ~17% of t
 eye-space position was computed up to four times per vertex (skin, lighting, fog, texgen). It is now
 computed once in `ffp_vertex` and handed to `lit_color`/fog/texgen. Gameplay at 1x: ~25.5 -> ~31.5 fps
 (the skinned characters added work since boot37's ~33).
+
+## Fixed-function lighting per xemu (specular, spot, colour material) — 2026-11-30
+
+`lit_color` became `ffp_light`, a port of xemu vsh-ff.c's lighting (checked against hardware by its
+nv2a tests): SET_COLOR_MATERIAL sources for emission/ambient/diffuse/specular (material, vertex
+diffuse, vertex specular), scene ambient + material emission, infinite/local/spot lights (spot cone
+and the specular power both use the hardware's rational approximation (x+L)/(Mx+N), specular params
+at 0x09E0), local-eye half vectors (SET_LIGHT_CONTROL bit 16, eye position 0x0A50). Then, as vsh.c:
+SET_SPECULAR_ENABLE off -> oD1 = (0,0,0,1); on but not SEPARATE_SPECULAR (LIGHT_CONTROL bit 0) ->
+lit specular folded into oD0, oD1 = vertex specular; alpha forced to 1 unless bit 17.
+
+Driving the game: `RECOMP_PAD_LIVE=<file>` (toolkit) presses whatever is appended to the file
+(`start`, `a`, `lup:3000`, ...). Boot flow without input: Vivendi/Saffire logos, copyright, Universal
+intro movie (~50-100 s); `start` skips it -> title menu (Continue highlighted) -> `start` -> "Paris,
+France — three years later" -> `start` x2 -> Notre Dame gameplay. Stick, pickups (power glyph) and HUD
+work (`logs/rc/live_gameplay.png`). `RECOMP_PAD_PRESS` toggles pause every pulse, so fps
+comparisons from it are unreliable (one run sat in the pause menu throughout).
