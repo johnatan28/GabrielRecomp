@@ -91,3 +91,17 @@ Fence trails the semaphore by 6–14 (healthy, moving).
 - Some dumps show a blue-cleared, mirrored scene: the floor-reflection render target captured mid-frame
   (draw surface ≠ scanout). Check what the window presents.
 - Software methods 8 and 9 are unhandled (see the jump table); audio underruns (`[XA2] underrun`).
+
+## Performance baseline — 2026-11-29
+
+Notre Dame gameplay, Start pulsing (pause menu toggles), `RECOMP_PB_REPORT_MS=3000`:
+
+| Back end | fps |
+|---|---|
+| toolkit CPU rasteriser (default, 16 host threads) | 2.6 – 7.6, mostly 3–5 |
+| `VH_NULL_BACKEND=1` (decode + transform, draw nothing) | 23 – 36 |
+
+So the guest CPU, the pushbuffer walk and vertex transform already sustain the game's ~30 fps; the
+CPU rasteriser is the whole bottleneck. Next milestone: a D3D11 back end through
+`nv2a_backend_register_with_present_sync()` (clear/draw/flip + guest-memory sync for surfaces the game
+samples later, e.g. the floor reflection target), textures via `nv2a_backend_decode_texture()`.

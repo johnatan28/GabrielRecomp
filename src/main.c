@@ -137,6 +137,17 @@ static void vh_sw_method(uint32_t subch, uint32_t param)
         xbox_GuestKeSetEvent(dev + VH_MINIPORT_OFF + VH_SWM_EVENT_OFF);
 }
 
+/* Profiling aid: VH_NULL_BACKEND=1 registers a back end that draws nothing,
+ * so the frame rate shows what the guest CPU + vertex work cost without the
+ * CPU rasteriser. Not a renderer. */
+#include "nv2a_backend.h"
+static void vh_null_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
+                          uint32_t f, uint32_t argb, uint32_t zs)
+{ (void)s; (void)rs; (void)f; (void)argb; (void)zs; }
+static void vh_null_draw(const Nv2aSurface *s, const Nv2aBatch *b) { (void)s; (void)b; }
+static void vh_null_flip(void) {}
+static const Nv2aBackend vh_null_backend = { vh_null_clear, vh_null_draw, vh_null_flip };
+
 static DWORD WINAPI vh_semaphore_watch(LPVOID unused)
 {
     uint32_t last = 0, dev = 0;
@@ -514,6 +525,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
     CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
     nv2a_pb_set_sw_method_hook(vh_sw_method);
+    if (getenv("VH_NULL_BACKEND"))
+        nv2a_backend_register(&vh_null_backend);
 
     /* Step 7: Call the recompiled entry point */
     printf("\nStarting game...\n");

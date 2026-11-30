@@ -77,6 +77,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp/gen
     ${XBOXRECOMP_DIR}/include
+    ${XBOXRECOMP_DIR}/src/kernel
 )
 
 # Windows SDK libraries needed at link time
