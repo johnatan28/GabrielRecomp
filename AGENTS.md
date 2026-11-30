@@ -18,17 +18,24 @@ built on [sp00nznet/xboxrecomp](https://github.com/sp00nznet/xboxrecomp).
 
 - `context/00-project-context.md` — platform decision, dump facts, toolkit choice, pipeline numbers.
 - `context/01-roadmap.md` — phases and current step.
+- `context/03-boot-notes.md` — every boot attempt, where it stopped and why.
 - `context/05-recomplauncher.md` — launcher contract and what the exe must implement.
 
 ## 3. Pipeline (run from `tools/xboxrecomp`)
 
 ```bash
 py -3 -m tools.xbe_parser   ../../game/default.xbe --json ../../game/default_analysis.json
-py -3 -m tools.disasm       ../../game/default.xbe --text-only -v   # ~2 min; log to a file
+py -3 -m tools.disasm       ../../game/default.xbe -v              # all code sections (lifts the XDK too); ~3 min; log to a file
 py -3 -m tools.func_id      ../../game/default.xbe -v
 py -3 -m tools.abi_analysis ../../game/default.xbe -v               # mandatory before recomp
-py -3 -m tools.recomp ...
+py -3 -m tools.recomp       ../../game/default.xbe --game-name "Van Helsing" --all --split 250 --gen-dir ../../src/recomp/gen
 ```
+
+Build from the repo root (VS2022 x64, ~8 min — run it in the background):
+`cmake -S . -B build -G "Visual Studio 17 2022" -A x64 && cmake --build build --config Release --parallel`.
+Run `build\Release\GabrielRecomp.exe` from the repo root (it reads `game\default.xbe`). Bring-up flags:
+`RECOMP_WATCHDOG_SECS=20 RECOMP_PB_EXEC=1 RECOMP_VBLANK=paced RECOMP_AC97_READY=1 RECOMP_FB_WINDOW=1`.
+Log every boot in `context/03-boot-notes.md`.
 
 - The analysis JSON must be named `<xbe stem>_analysis.json` beside the XBE.
 - Outputs land in the toolkit's `tools/<step>/output/`; record the numbers in `context/`.
