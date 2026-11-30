@@ -26,3 +26,6 @@ src/recomp/*.h
 # Runtime output (framebuffer dumps, kernel logs)
 *.bmp
 *.log
+
+__pycache__/
+*.pyc
