@@ -65,3 +65,29 @@ triangles (fixed-function, 0 textured batches) — the first 3D work.
 `VH_DIAG=1 RECOMP_TITLE_KEVENTS=1 RECOMP_PB_EXEC=1 RECOMP_PB_WALK=dma RECOMP_VBLANK=paced
 RECOMP_AC97_READY=1 RECOMP_USB=1 RECOMP_ASYNC_IO=1 RECOMP_FB_WINDOW=1 RECOMP_PAD_PRESS=0x10,2500,250`
 (`VH_DIAG` prints fence / semaphore / latch every 2 s.)
+
+## Boot 17 — 2026-11-29: **in-game** (Notre Dame, first level)
+
+### Fixed: D3D "wake me" software method
+With `RECOMP_PB_WALK=dma`, D3D_BlockOnTime patches `NO_OPERATION(5)` into the pushbuffer and sleeps on
+the miniport event (`miniport + 0x1A4` = `0x0016DC4C`; miniport = device + `0x1C28` = `0x0016DAA8`).
+On the console the GPU traps it to the graphics interrupt; the miniport handler (`sub_00156AD0` →
+`sub_00156860`, jump table `0x00156A94` on `param & 0x1F`) does `KeSetEvent` for method 5
+(`0x001569E3`). The toolkit never raised that interrupt, so:
+
+- toolkit patch (`tools/patches/xboxrecomp-local.patch`): `nv2a_pb_set_sw_method_hook()` in the
+  executor's NOP case and `xbox_GuestKeSetEvent()` in the kernel bridge;
+- `src/main.c` `vh_sw_method()`: method 5 → `xbox_GuestKeSetEvent(device + 0x1C28 + 0x1A4)`.
+  Methods seen: 1 (swap, flip hold), 5 (wake), 8, 9 (logged, not handled yet).
+
+### Result (30 s Start-pulse run, frames checked)
+Copyright → **title menu** (Continue / New Game / Load Game / Options / Scoreboard / Gallery) →
+"Paris, France — three years later" cutscene → **gameplay in Notre Dame** (M00: `ND_R01`, `ND_R03`):
+textured cathedral, Van Helsing on screen, reflective floor, pause menu. Mr. Hyde's model loads.
+Fence trails the semaphore by 6–14 (healthy, moving).
+
+### Open
+- ~5 fps: the toolkit's CPU rasteriser draws everything. Next: the D3D11 back end for the executor.
+- Some dumps show a blue-cleared, mirrored scene: the floor-reflection render target captured mid-frame
+  (draw surface ≠ scanout). Check what the window presents.
+- Software methods 8 and 9 are unhandled (see the jump table); audio underruns (`[XA2] underrun`).

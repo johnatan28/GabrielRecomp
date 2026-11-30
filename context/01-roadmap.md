@@ -7,7 +7,8 @@
 | 2 | `tools.disasm` over every code section (.text, D3D, XMV, D3DX, XGRPH, DSOUND, XPP): 13,354 functions (.text 10,216 · DSOUND 789 · XGRPH 770 · D3D 723 · D3DX 526 · XPP 250 · XMV 80), 175 s | Done (2026-11-29) |
 | 3 | `tools.func_id` (12 CRT, 2,034 XDK-section callers, 10,606 virtual methods) → `tools.abi_analysis` (13,354 entries, 1,476 thiscall) | Done (2026-11-29) |
 | 4 | Decision: **lift every XDK section** (LLE; GPU via the toolkit's NV2A pushbuffer executor, like SSX3-recomp), HLE overrides later. `tools.recomp --all --split 250`: 13,365/13,365 translated, 0 failed, 1,357,656 lines, 64 `RECOMP_UNIMPL` (cli/sti/sgdt/ljmp in XDK init; bound/outs*/ins*/das/arpl around 0x1D80xx in XGRPH = data decoded as code). First MSVC build: `GabrielRecomp.exe` (Release, 20.8 MB) | Done (2026-11-29) |
-| 5 | Boot bring-up: logos, XMV intro, menus, controller, M00 level load done; hang after level load in D3D event wait (see `03-boot-notes.md`) | In progress |
+| 5 | Boot bring-up: logos, XMV intro, title menu, cutscene, **gameplay in Notre Dame (M00)** | Done (2026-11-29) |
+| 5b | Performance: hardware back end for the NV2A executor (~5 fps on the CPU rasteriser) | Next |
 | 6 | Audio (DirectSound + DSP image), XMV movies, input, saves | Pending |
 | 7 | Playable start-to-finish; widescreen / high FPS / resolution options | Pending |
 | 8 | Release pipeline: build-on-player-PC `--prepare`, RecompLauncher listing | Pending |

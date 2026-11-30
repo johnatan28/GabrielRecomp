@@ -1,0 +1,77 @@
+diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
+index b6e73e0..b89ed8d 100644
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -2052,6 +2052,27 @@ static void bridge_KeSetEvent(void)
+         g_eax = 0;
+ }
+ 
++/* KeSetEvent on a guest KEVENT from host code (a device model standing in for
++ * an interrupt handler). Same path as the bridge, without guest stack args. */
++void xbox_GuestKeSetEvent(uint32_t guest_va)
++{
++    HANDLE h;
++    {
++        int type;
++        HANDLE ge = ke_guest_event(guest_va, &type);
++        if (ge) {
++            BRIDGE_MEM32(guest_va + 4) = 1;
++            SetEvent(ge);
++            return;
++        }
++    }
++    h = ke_shadow_lookup(guest_va);
++    if (!h)
++        h = bridge_resolve_handle(guest_va);
++    if (h)
++        SetEvent(h);
++}
++
+ /* ── KeWaitForSingleObject (ordinal 159) ─────────────────── */
+ static void bridge_KeWaitForSingleObject(void)
+ {
+diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
+index 87788ed..5554c9b 100644
+--- a/src/kernel/nv2a_backend.h
++++ b/src/kernel/nv2a_backend.h
+@@ -127,4 +127,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+  * the semaphore context DMA object through RAMIN. */
+ void nv2a_pb_set_semaphore_target(uint32_t guest_va);
+ 
++/* D3D software methods: NO_OPERATION with a non-zero parameter, which the GPU
++ * traps to the title's graphics interrupt on the console. The executor calls
++ * the registered handler with the subchannel and parameter when it executes
++ * one, before its own handling (the swap's flip hold still applies).
++ * The handler runs on the executor thread. */
++typedef void (*nv2a_sw_method_fn)(uint32_t subch, uint32_t param);
++void nv2a_pb_set_sw_method_hook(nv2a_sw_method_fn fn);
++
+ #endif /* NV2A_BACKEND_H */
+diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
+index 57e8f8e..2ab8fa4 100644
+--- a/src/kernel/nv2a_pb_exec.c
++++ b/src/kernel/nv2a_pb_exec.c
+@@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
+ static uint32_t s_sem_va;
+ void nv2a_pb_set_semaphore_target(uint32_t guest_va) { s_sem_va = guest_va; }
+ 
++/* Project handler for D3D software methods (NO_OPERATION with a value). */
++static nv2a_sw_method_fn s_sw_method_hook;
++void nv2a_pb_set_sw_method_hook(nv2a_sw_method_fn fn) { s_sw_method_hook = fn; }
++
+ /* Unhandled methods, ranked. The interesting output is not that something was
+  * skipped but which things dominate, because that is the order to implement
+  * them in. */
+@@ -4469,7 +4473,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+     case NV097_NO_OPERATION:
+         /* Non-zero, it is one of D3D's software methods, which the GPU traps
+          * to D3D's interrupt handler on the console. Only the swap's interval
+-         * matters here (nv2a_flip_hold.h); the rest stays a no-op. */
++         * matters here (nv2a_flip_hold.h); the rest stays a no-op -- unless
++         * the project registered a handler (nv2a_pb_set_sw_method_hook), which
++         * is how a title gets the "wake me" method its fence wait sleeps on. */
++        if (param && s_sw_method_hook)
++            s_sw_method_hook(subch, param);
+         if (!nv2a_pb_exec_flip_pacing()) {
+             if (!imm_vertex_method(method, param))
+                 note_unhandled(method, param);   /* as before the hold */

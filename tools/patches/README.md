@@ -1,0 +1,20 @@
+# Local patches on top of xboxrecomp
+
+`tools/xboxrecomp` is a git-ignored checkout of
+[sp00nznet/xboxrecomp](https://github.com/sp00nznet/xboxrecomp). GabrielRecomp needs a small
+addition that is not upstream yet, kept here as a patch.
+
+| Patch | Based on | What it adds |
+|---|---|---|
+| `xboxrecomp-local.patch` | `37b61d589168adee3680fabd51805ee81427bf07` | `nv2a_pb_set_sw_method_hook()` — the NV2A executor calls a project handler for D3D software methods (`NO_OPERATION` with a value); `xbox_GuestKeSetEvent()` — set a guest KEVENT from host code. |
+
+Apply after every fresh clone or reset:
+
+```bash
+git clone https://github.com/sp00nznet/xboxrecomp.git tools/xboxrecomp
+git -C tools/xboxrecomp checkout 37b61d589168adee3680fabd51805ee81427bf07
+git -C tools/xboxrecomp apply ../patches/xboxrecomp-local.patch
+```
+
+Without it the build fails to link (`nv2a_pb_set_sw_method_hook`, `xbox_GuestKeSetEvent`).
+Plan: send it upstream as a PR so the patch can go away.

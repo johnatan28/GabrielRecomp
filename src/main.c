@@ -103,6 +103,40 @@ extern ptrdiff_t g_xbox_mem_offset;
 
 extern void nv2a_pb_set_semaphore_target(uint32_t guest_va);
 
+/* ── Van Helsing: D3D software methods (GPU "wake me" interrupt) ────────
+ *
+ * On the console a NO_OPERATION with a value traps to the graphics interrupt;
+ * the miniport's handler (sub_00156AD0 -> sub_00156860) switches on
+ * (param & 0x1F), jump table at 0x00156A94. Software method 5 (0x001569E3)
+ * is KeSetEvent(miniport + 0x1A4): D3D_BlockOnTime patches it into the
+ * pushbuffer at the fence it waits for and sleeps on that event
+ * (0x00153048 loop, event 0x0016DC4C). The miniport lives inside the device
+ * at device + 0x1C28 (0x0016DAA8, the ISR context from KeConnectInterrupt).
+ *
+ * Needed with RECOMP_PB_WALK=dma (which makes D3D take that path) and
+ * RECOMP_TITLE_KEVENTS=1 (the event is a static KEVENT D3D built itself).
+ * Method 1 (swap) stays with the toolkit's flip hold. */
+#define VH_MINIPORT_OFF   0x1C28u
+#define VH_SWM_EVENT_OFF  0x1A4u
+
+extern void nv2a_pb_set_sw_method_hook(void (*fn)(uint32_t, uint32_t));
+extern void xbox_GuestKeSetEvent(uint32_t guest_va);
+
+static void vh_sw_method(uint32_t subch, uint32_t param)
+{
+    static uint32_t seen;
+    uint32_t sel = param & 0x1Fu;
+    uint32_t dev = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + 0x0016BE78u);
+
+    if (sel < 32 && !(seen & (1u << sel))) {
+        seen |= 1u << sel;
+        fprintf(stderr, "[SWM] first software method %u (param 0x%08X, subch %u)\n",
+                sel, param, subch);
+    }
+    if (sel == 5 && dev)
+        xbox_GuestKeSetEvent(dev + VH_MINIPORT_OFF + VH_SWM_EVENT_OFF);
+}
+
 static DWORD WINAPI vh_semaphore_watch(LPVOID unused)
 {
     uint32_t last = 0, dev = 0;
@@ -479,6 +513,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
     CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
+    nv2a_pb_set_sw_method_hook(vh_sw_method);
 
     /* Step 7: Call the recompiled entry point */
     printf("\nStarting game...\n");
