@@ -43,7 +43,7 @@ index b6e73e0..3aea92c 100644
          }
      }
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
-index 87788ed..2a9aa62 100644
+index 87788ed..4903cab 100644
 --- a/src/kernel/nv2a_backend.h
 +++ b/src/kernel/nv2a_backend.h
 @@ -28,6 +28,7 @@
@@ -69,7 +69,7 @@ index 87788ed..2a9aa62 100644
  } Nv2aTexture;
  
  typedef struct {
-@@ -82,11 +91,31 @@ typedef struct {
+@@ -82,11 +91,92 @@ typedef struct {
      uint32_t stencil_write_mask, stencil_fail, stencil_zfail, stencil_zpass;
  } Nv2aRenderState;
  
@@ -80,6 +80,62 @@ index 87788ed..2a9aa62 100644
 +    float    fog;                   /* fog-unit factor 0..1 (1: no fog) */
 +    float    tex[4][4];             /* stage coordinates (s,t,r,q) as produced */
 +} Nv2aVertexEx;
++
++/* Fixed-function batches handed over untransformed, for a back end that runs
++ * the NV2A fixed-function vertex stage itself (nv2a_backend_enable_ffp).
++ * One entry per distinct vertex of the batch, attributes as fetched, with
++ * the defaults the executor applies: diffuse 1,1,1,1 and specular 0,0,0,1
++ * when absent; normal[3] is 1 if the vertex has a normal; weight from v1 or
++ * its inline value; fog is the raw fog source for SET_FOG_GEN_MODE 0
++ * (specular alpha) and 4+ (the fog attribute), 0 otherwise; tex[0] is the
++ * stage-0 coordinate stream the executor picks, tex[1..3] attributes 10-12. */
++typedef struct {
++    float    pos[4];
++    float    weight[4];
++    float    normal[4];
++    uint32_t diffuse, specular;     /* 0xAARRGGBB */
++    float    fog, pad;
++    float    tex[4][4];
++} Nv2aFfpVertex;
++
++/* Everything the fixed-function vertex stage reads, laid out as an HLSL
++ * cbuffer of float4 rows. Matrices are rows: out[i] = dot(row i, v).
++ * See xemu vsh-ff.c and the CPU path's ffp_vertex for the semantics. */
++typedef struct {
++    float    composite[16];         /* projection x viewport when skinning */
++    float    modelview[4][16];
++    float    texmat[4][16];
++    float    texplane[4][4][4];     /* [stage][S,T,R,Q] */
++    float    light_amb[8][4];
++    float    light_dif[8][4];
++    float    light_spc[8][4];       /* w: local range */
++    float    light_half[8][4];
++    float    light_dir[8][4];
++    float    light_falloff[8][4];
++    float    light_spotdir[8][4];
++    float    light_pos[8][4];
++    float    light_att[8][4];
++    float    scene_ambient[4];      /* w: SET_MATERIAL_ALPHA */
++    float    emission[4];
++    float    spec_params[4];
++    float    eye_pos[4];
++    float    fog_plane[4];          /* c[57] */
++    float    vp_off[4];             /* c[59] */
++    float    misc[4];               /* aa x, aa y, fog param x, fog param y */
++    uint32_t texgen[4][4];          /* raw SET_TEXGEN_S/T/R/Q */
++    uint32_t texmat_enable[4];
++    uint32_t ctl[4];                /* skin mode, light mask, colour material, light control */
++    uint32_t ctl2[4];               /* lighting, specular enable, fog enable, fog gen mode */
++    uint32_t ctl3[4];               /* fog mode, flip normals, 0, 0 */
++} Nv2aFfpConstants;
++
++typedef struct {
++    const Nv2aFfpVertex    *vertices;
++    uint32_t                nvertices;
++    const uint32_t         *indices;    /* triangle list into vertices */
++    uint32_t                nindices;
++    const Nv2aFfpConstants *k;
++} Nv2aFfpBatch;
 +
  typedef struct {
      const Nv2aVertex  *vertices;    /* triangle list: count is a multiple of 3 */
@@ -98,10 +154,26 @@ index 87788ed..2a9aa62 100644
 +    const Nv2aTexture  *stages[4];
 +    const Nv2aCombiner *combiner;
 +    uint32_t fog_color, clip_plane_mode;
++    /* Non-NULL: an untransformed fixed-function batch (vertices is NULL and
++     * count is ffp->nindices); everything else above still applies. Only
++     * sent to a back end that asked for it with nv2a_backend_enable_ffp(),
++     * and only with the combiner interface present. */
++    const Nv2aFfpBatch *ffp;
  } Nv2aBatch;
  
  typedef struct {
-@@ -127,4 +156,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+@@ -112,6 +202,10 @@ void nv2a_backend_register(const Nv2aBackend *backend);
+ void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
+                                              void (*present_sync)(void));
+ 
++/* A back end that transforms fixed-function vertices itself calls this with
++ * 1 after registering. RECOMP_FFP_CPU=1 keeps the executor's CPU path. */
++void nv2a_backend_enable_ffp(int on);
++
+ /* Decode a whole texture to 0xAARRGGBB, row-major, width*height entries.
+  * Handles every format the executor can sample (swizzled, linear, DXT).
+  * Returns 0 if the format is not supported. */
+@@ -127,4 +221,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
   * the semaphore context DMA object through RAMIN. */
  void nv2a_pb_set_semaphore_target(uint32_t guest_va);
  
@@ -115,7 +187,7 @@ index 87788ed..2a9aa62 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..ae2603d 100644
+index 57e8f8e..fc407ad 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
@@ -129,7 +201,21 @@ index 57e8f8e..ae2603d 100644
  /* Unhandled methods, ranked. The interesting output is not that something was
   * skipped but which things dominate, because that is the order to implement
   * them in. */
-@@ -856,7 +860,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
+@@ -797,6 +801,13 @@ static int backend_draws(void)
+     return s_backend && s_backend->draw;
+ }
+ 
++static int s_backend_ffp;
++
++void nv2a_backend_enable_ffp(int on)
++{
++    s_backend_ffp = on;
++}
++
+ static void current_surface(Nv2aSurface *out)
+ {
+     out->color_va        = dma_resolve(s_gpu.color_offset);
+@@ -856,7 +867,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
      s_gpu.texs[0].color  = tex->color;
      s_gpu.texs[0].addr_u = 3;
      s_gpu.texs[0].addr_v = 3;
@@ -138,7 +224,7 @@ index 57e8f8e..ae2603d 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1909,10 +1913,11 @@ static int batch_is_ffp(void)
+@@ -1909,10 +1920,11 @@ static int batch_is_ffp(void)
   *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
   * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
   *
@@ -153,7 +239,7 @@ index 57e8f8e..ae2603d 100644
  #define NV_LIGHTS 8
  
  /* RECOMP_STRIP_ALT_WINDING, off by default: emit every odd triangle of a
-@@ -1931,8 +1936,15 @@ static int strip_alt_winding(void)
+@@ -1931,8 +1943,15 @@ static int strip_alt_winding(void)
      return on;
  }
  
@@ -171,7 +257,7 @@ index 57e8f8e..ae2603d 100644
  static int ffp_flip_normals(void)
  {
      static int on = -1;
-@@ -1942,99 +1954,338 @@ static int ffp_flip_normals(void)
+@@ -1942,99 +1961,338 @@ static int ffp_flip_normals(void)
      return on;
  }
  
@@ -574,7 +660,7 @@ index 57e8f8e..ae2603d 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2049,14 +2300,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2307,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
      out->pos[2] = clip[2] / w + off[2];
      out->pos[3] = w;
  
@@ -664,7 +750,7 @@ index 57e8f8e..ae2603d 100644
      return 1;
  }
  
-@@ -2162,6 +2484,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2491,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -678,7 +764,7 @@ index 57e8f8e..ae2603d 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2517,34 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2524,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -698,22 +784,32 @@ index 57e8f8e..ae2603d 100644
 +    o->offset = t->offset;
 +    o->width  = t->width;
 +    o->height = t->height;
-+    o->pitch  = t->pitch;
++    /* pitch and a single level only for linear formats: SET_TEXTURE_CONTROL1
++     * keeps whatever pitch an earlier linear texture set, and passing it on
++     * for a swizzled/DXT texture made a back end hash pitch x height bytes --
++     * neighbouring memory, so the texture "changed" every frame -- and drop
++     * its mip chain. */
++    {
++        int lin = !tex_size_from_format(t->color);
++        o->pitch  = lin ? t->pitch : 0;
++        o->levels = lin ? 1 : (t->levels ? t->levels : 1);
++    }
 +    o->color  = t->color;
 +    o->addr_u = t->addr_u;
 +    o->addr_v = t->addr_v;
-+    o->levels = t->pitch ? 1 : t->levels;
 +    o->filter = t->filter;
 +    o->palette = t->palette;
 +    o->cube = t->cube ? 1u : 0u;
-+    o->face_stride = t->cube ? tex_face_stride(t) : 0;
++    /* For a cube, the distance between faces; otherwise the bytes the
++     * texture spans with its mips (what a back end should hash). */
++    o->face_stride = tex_face_stride(t);
 +    o->texel_coords = tex_size_from_format(t->color) ? 0u : 1u;
 +    o->border = t->border_color ? 1u : 0u;
 +    o->border_color = t->border;
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2553,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2570,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -765,8 +861,222 @@ index 57e8f8e..ae2603d 100644
      note_drawn();
  }
  
-@@ -3341,9 +3707,38 @@ static void raster_batch_program(void)
+@@ -3335,15 +3718,252 @@ static void xf_set_viewport(void)
+     s_xf_o[2] = of[2];
+ }
  
++/* Fixed-function batches for a back end that transforms them itself
++ * (nv2a_backend_enable_ffp): fetch each distinct vertex once, build a
++ * triangle-list index buffer, snapshot the vertex-stage state, hand over.
++ * No transform, lighting or clipping here -- that was most of the executor's
++ * time. Only with the combiner interface (the back end's shader needs it). */
++static Nv2aFfpVertex *s_ffpv;
++static uint32_t      *s_ffpi;
++
++static int ffp_gpu_wanted(void)
++{
++    static int cpu = -1, no_rc = -1;
++    if (cpu < 0) cpu = getenv("RECOMP_FFP_CPU") != NULL;
++    if (no_rc < 0) no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
++    return s_backend_ffp && !cpu && !no_rc && backend_draws() && s_gpu.rc_seen
++        && !batch_uses_program();
++}
++
++static void regs4(float *dst, uint32_t method, int n)
++{
++    memcpy(dst, &s_reg[method / 4], (size_t)n * 4);
++}
++
++static void ffp_gpu_constants(Nv2aFfpConstants *k)
++{
++    int i, j;
++    memset(k, 0, sizeof *k);
++    memcpy(k->composite, s_gpu.composite, sizeof k->composite);
++    for (i = 0; i < 4; i++) {
++        regs4(k->modelview[i], 0x0480 + 0x40 * (uint32_t)i, 16);
++        regs4(k->texmat[i], 0x06C0 + 0x40 * (uint32_t)i, 16);
++        for (j = 0; j < 4; j++) {
++            regs4(k->texplane[i][j], 0x0840 + 0x40 * (uint32_t)i + 0x10 * (uint32_t)j, 4);
++            k->texgen[i][j] = s_reg[(0x03C0 + 16 * i + 4 * j) / 4];
++        }
++        k->texmat_enable[i] = s_reg[(0x0420 + 4 * i) / 4];
++    }
++    for (i = 0; i < 8; i++) {
++        uint32_t b = 0x1000 + 0x80 * (uint32_t)i;
++        regs4(k->light_amb[i], b + 0x00, 3);
++        regs4(k->light_dif[i], b + 0x0C, 3);
++        regs4(k->light_spc[i], b + 0x18, 3);
++        k->light_spc[i][3] = reg_f(b + 0x24);
++        regs4(k->light_half[i], b + 0x28, 3);
++        regs4(k->light_dir[i], b + 0x34, 3);
++        regs4(k->light_falloff[i], b + 0x40, 3);
++        regs4(k->light_spotdir[i], b + 0x4C, 4);
++        regs4(k->light_pos[i], b + 0x5C, 3);
++        regs4(k->light_att[i], b + 0x68, 3);
++    }
++    regs4(k->scene_ambient, 0x0A10, 3);
++    k->scene_ambient[3] = reg_f(0x03B4);
++    regs4(k->emission, 0x03A8, 3);
++    regs4(k->spec_params, 0x09E0, 3);
++    regs4(k->eye_pos, 0x0A50, 4);
++    memcpy(k->fog_plane, nv2a_vsh_constant(57), sizeof k->fog_plane);
++    memcpy(k->vp_off, nv2a_vsh_constant(59), sizeof k->vp_off);
++    k->misc[0] = s_gpu.aa_sx;
++    k->misc[1] = s_gpu.aa_sy;
++    k->misc[2] = s_gpu.fog_param[0];
++    k->misc[3] = s_gpu.fog_param[1];
++    k->ctl[0] = s_reg[0x0328 / 4];
++    k->ctl[1] = s_reg[0x03BC / 4];
++    k->ctl[2] = s_reg[0x0298 / 4];
++    k->ctl[3] = s_reg[0x0294 / 4];
++    k->ctl2[0] = s_reg[0x0314 / 4];
++    k->ctl2[1] = s_reg[0x03B8 / 4];
++    k->ctl2[2] = s_gpu.fog_enable ? 1u : 0u;
++    k->ctl2[3] = s_reg[0x02A0 / 4];
++    k->ctl3[0] = s_gpu.fog_mode;
++    k->ctl3[1] = ffp_flip_normals() ? 1u : 0u;
++}
++
++static int ffp_gpu_vertex(uint32_t ix, Nv2aFfpVertex *v)
++{
++    float c[4], a[4];
++    uint32_t gm = s_reg[0x02A0 / 4], st;
++
++    if (!fetch_attr(&s_gpu.attr[0], ix, v->pos))
++        return 0;
++    if (s_gpu.attr[1].size)
++        fetch_attr(&s_gpu.attr[1], ix, v->weight);
++    else
++        memcpy(v->weight, s_gpu.imm_attr[1], sizeof v->weight);
++    v->normal[3] = 0.0f;
++    if (s_gpu.attr[2].size && fetch_attr(&s_gpu.attr[2], ix, v->normal))
++        v->normal[3] = 1.0f;
++    else
++        v->normal[0] = v->normal[1] = v->normal[2] = 0.0f, v->normal[3] = 0.0f;
++    if (!fetch_attr(color_attr(), ix, c))
++        c[0] = c[1] = c[2] = c[3] = 1.0f;
++    v->diffuse = pack_color(c);
++    if (!fetch_attr(&s_gpu.attr[4], ix, c)) {
++        c[0] = c[1] = c[2] = 0.0f; c[3] = 1.0f;
++    }
++    v->specular = pack_color(c);
++    v->fog = 0.0f;
++    v->pad = 0.0f;
++    if (gm == 0) {
++        if (fetch_attr(&s_gpu.attr[4], ix, a)) v->fog = a[3];
++    } else if (gm > 3) {
++        if (fetch_attr(&s_gpu.attr[5], ix, a)) v->fog = a[0];
++    }
++    fetch_attr(texcoord_attr(), ix, v->tex[0]);
++    for (st = 1; st < 4; st++)
++        fetch_attr(&s_gpu.attr[9 + st], ix, v->tex[st]);
++    return 1;
++}
++
++static void ffp_gpu_batch(void)
++{
++    static uint32_t *stamp, *slot, *map, gen;
++    uint32_t i, n = s_gpu.idx_count, nv = 0, ni = 0;
++    Nv2aFfpConstants k;
++    Nv2aFfpBatch fb;
++    Nv2aSurface surf;
++    Nv2aRenderState rs;
++    Nv2aTexture stex[4];
++    Nv2aBatch batch;
++    int st;
++
++    if (!s_ffpv) {
++        s_ffpv = (Nv2aFfpVertex *)malloc(NV_MAX_INDICES * sizeof *s_ffpv);
++        s_ffpi = (uint32_t *)malloc(NV_MAX_INDICES * 3 * sizeof *s_ffpi);
++        stamp = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *stamp);
++        slot = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *slot);
++        map = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *map);
++        if (!s_ffpv || !s_ffpi || !stamp || !slot || !map)
++            return;
++    }
++    if (++gen == 0) {
++        memset(stamp, 0, NV_MAX_INDICES * sizeof *stamp);
++        gen = 1;
++    }
++    /* position in the batch -> distinct vertex */
++    for (i = 0; i < n; i++) {
++        uint32_t ix = s_gpu.idx[i];
++        if (ix < NV_MAX_INDICES && stamp[ix] == gen) {
++            map[i] = slot[ix];
++            continue;
++        }
++        if (!ffp_gpu_vertex(ix, &s_ffpv[nv]))
++            return;
++        if (ix < NV_MAX_INDICES) {
++            stamp[ix] = gen;
++            slot[ix] = nv;
++        }
++        map[i] = nv++;
++    }
++#define FFP_TRI(a, b, c) do { s_ffpi[ni++] = map[a]; s_ffpi[ni++] = map[b]; s_ffpi[ni++] = map[c]; } while (0)
++    switch (s_gpu.prim) {
++    case NV_PRIM_TRIANGLES:
++        for (i = 0; i + 2 < n; i += 3) FFP_TRI(i, i + 1, i + 2);
++        break;
++    case NV_PRIM_TRIANGLE_STRIP:
++        for (i = 0; i + 2 < n; i++) {
++            if ((i & 1) && strip_alt_winding()) FFP_TRI(i + 1, i, i + 2);
++            else FFP_TRI(i, i + 1, i + 2);
++        }
++        break;
++    case NV_PRIM_TRIANGLE_FAN:
++    case NV_PRIM_POLYGON:
++        for (i = 1; i + 1 < n; i++) FFP_TRI(0, i, i + 1);
++        break;
++    case NV_PRIM_QUADS:
++        for (i = 0; i + 3 < n; i += 4) { FFP_TRI(i, i + 1, i + 2); FFP_TRI(i, i + 2, i + 3); }
++        break;
++    case NV_PRIM_QUAD_STRIP:
++        for (i = 0; i + 3 < n; i += 2) { FFP_TRI(i, i + 1, i + 3); FFP_TRI(i, i + 3, i + 2); }
++        break;
++    default:
++        break;
++    }
++#undef FFP_TRI
++    s_gpu.batches_ffp++;
++    if (s_gpu.texs[0].valid)
++        note_texture_use();
++    if (!ni)
++        return;
++    ffp_gpu_constants(&k);
++    fb.vertices = s_ffpv;
++    fb.nvertices = nv;
++    fb.indices = s_ffpi;
++    fb.nindices = ni;
++    fb.k = &k;
++    current_surface(&surf);
++    current_render_state(&rs);
++    memset(&batch, 0, sizeof batch);
++    batch.count = ni;
++    batch.state = &rs;
++    batch.ffp = &fb;
++    batch.combiner = &s_gpu.rc;
++    batch.fog_color = s_gpu.fog_color;
++    batch.clip_plane_mode = s_gpu.clip_plane_mode;
++    for (st = 0; st < 4; st++)
++        if (s_gpu.texs[st].valid) {
++            backend_tex_desc(&s_gpu.texs[st], &stex[st]);
++            batch.stages[st] = &stex[st];
++        }
++    s_backend->draw(&surf, &batch);
++    s_gpu.tris_drawn += ni / 3;
++    note_drawn();
++}
++
+ static void raster_batch_program(void)
+ {
+     uint32_t i, n = s_gpu.idx_count;
+ 
++    if (ffp_gpu_wanted()) {
++        ffp_gpu_batch();
++        return;
++    }
++
      if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
          return;
 -    for (i = 0; i < n; i++)
@@ -807,7 +1117,7 @@ index 57e8f8e..ae2603d 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +4002,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +4227,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -824,7 +1134,7 @@ index 57e8f8e..ae2603d 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3667,6 +4072,19 @@ static void draw_primitive(void)
+@@ -3667,6 +4297,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -844,7 +1154,7 @@ index 57e8f8e..ae2603d 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +4119,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4344,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -858,7 +1168,7 @@ index 57e8f8e..ae2603d 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +4892,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +5117,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval

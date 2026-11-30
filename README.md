@@ -74,7 +74,7 @@ When it is playable, you will need:
 | 🧪 | **3** | Library identification & calling-convention recovery — 13,354 ABI entries (1,476 `thiscall`) | ✅ Done |
 | ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
-| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`); gameplay ~30–35 fps after executor profiling (CPU rasteriser: ~4) | ✅ Done |
+| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; gameplay at the game's 30 fps cap at 1×–3× (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP), controller mapping, saves | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |

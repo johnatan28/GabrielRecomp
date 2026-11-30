@@ -84,6 +84,12 @@ static ID3D11InputLayout   *s_rc_layout;
 static ID3D11Buffer        *s_vbx, *s_rc_cb;
 static UINT                 s_vbx_pos;
 static ID3D11ShaderResourceView *s_white, *s_white_cube;
+static ID3D11VertexShader  *s_ffp_vs;          /* fixed-function vertex stage */
+static ID3D11InputLayout   *s_ffp_layout;
+static ID3D11Buffer        *s_ffp_vb, *s_ffp_ib, *s_ffp_cb;
+static UINT                 s_ffp_vb_pos, s_ffp_ib_pos;
+#define FFP_VB_BYTES (8u << 20)
+#define FFP_IB_BYTES (4u << 20)
 static ID3D11VertexShader  *s_blit_vs;
 static ID3D11PixelShader   *s_blit_ps;
 static ID3D11SamplerState  *s_blit_linear, *s_blit_point;
@@ -230,6 +236,101 @@ static const char *k_rc_hlsl =
 "      case 0: ok = false; break; case 1: ok = a < r; break; case 2: ok = a == r; break; case 3: ok = a <= r; break;\n"
 "      case 4: ok = a > r; break; case 5: ok = a != r; break; case 6: ok = a >= r; break; default: ok = true; break; }\n"
 "    if (!ok) discard; }\n"
+"  return o; }\n"
+"cbuffer F : register(b1) {\n"
+"  float4 fm[4]; float4 fmv[16]; float4 ftm[16]; float4 ftp[16];\n"
+"  float4 lamb[8]; float4 ldif[8]; float4 lspc[8]; float4 lhalf[8]; float4 ldir[8];\n"
+"  float4 lfall[8]; float4 lsdir[8]; float4 lpos[8]; float4 latt[8];\n"
+"  float4 scamb; float4 emis; float4 specp; float4 eyep; float4 fplane; float4 vpoff; float4 miscf;\n"
+"  uint4 ftg[4]; uint4 ftmen; uint4 fctl; uint4 fctl2; uint4 fctl3; };\n"
+"struct FI { float4 pos : POSITION; float4 wt : BLENDWEIGHT; float4 nrm : NORMAL; float4 dif : COLOR0;\n"
+"  float4 spc : COLOR1; float2 fogv : TEXCOORD4; float4 t0 : TEXCOORD0; float4 t1 : TEXCOORD1;\n"
+"  float4 t2 : TEXCOORD2; float4 t3 : TEXCOORD3; };\n"
+"struct VOF { float4 p : SV_Position; float4 c0 : COLOR0; float4 c1 : COLOR1; float fog : TEXCOORD5;\n"
+"  float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7; float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9;\n"
+"  float2 cd : SV_ClipDistance0; };\n"
+"float4 m4(float4 a, float4 b, float4 c, float4 d, float4 v) { return float4(dot(a, v), dot(b, v), dot(c, v), dot(d, v)); }\n"
+"float3 csrc(uint s, float4 dv, float4 sv) { return s == 1 ? dv.rgb : (s == 2 ? sv.rgb : float3(1, 1, 1)); }\n"
+"float fogf(float d) { float px = miscf.z, py = miscf.w, f; uint fm_ = fctl3.x;\n"
+"  if (fm_ == 0x800 || fm_ == 0x802) f = px + exp2(d * py * 16.0) - 1.5;\n"
+"  else if (fm_ == 0x801 || fm_ == 0x803) f = px + exp2(-d * d * py * py * 32.0) - 1.5;\n"
+"  else f = px + d * py - 1.0;\n"
+"  if (fm_ == 0x802 || fm_ == 0x803 || fm_ == 0x804) f = abs(f);\n"
+"  if (isnan(f)) f = 1.0; return saturate(f); }\n"
+"void ffp_light(float4 e, float3 n, float4 dv, float4 sv, out float4 d0, out float4 d1) {\n"
+"  uint colmat = fctl.z, mask = fctl.y;\n"
+"  uint es = colmat & 3, as_ = (colmat >> 2) & 3, ds = (colmat >> 4) & 3, ss = (colmat >> 6) & 3;\n"
+"  if (es == 0 || as_ == 0) { float3 add = 0; if (es != 0) add = csrc(es, dv, sv) * emis.xyz;\n"
+"    else if (as_ != 0) add = csrc(as_, dv, sv) * emis.xyz; d0.rgb = scamb.xyz + add; }\n"
+"  else d0.rgb = csrc(es, dv, sv) + csrc(as_, dv, sv) * emis.xyz;\n"
+"  d0.a = ds == 1 ? dv.a : (ds == 2 ? sv.a : scamb.w);\n"
+"  d1 = float4(0, 0, 0, sv.a);\n"
+"  float3 tpos = e.xyz / (e.w != 0 ? e.w : 1.0);\n"
+"  bool leye = ((fctl.w >> 16) & 1) != 0; float3 vpe = 0;\n"
+"  if (leye) { float ew = eyep.w != 0 ? eyep.w : 1.0; vpe = eyep.xyz / ew - tpos; float vl = length(vpe); if (vl > 1e-8) vpe /= vl; }\n"
+"  float sL = specp.x, sM = specp.y, sN = specp.z;\n"
+"  float3 ca = csrc(as_, dv, sv), cdf = csrc(ds, dv, sv), csp = csrc(ss, dv, sv);\n"
+"  [loop] for (uint li = 0; li < 8; li++) {\n"
+"    uint kind = (mask >> (2 * li)) & 3; if (kind == 0) continue;\n"
+"    float att = 1.0; float3 l, h;\n"
+"    if (kind == 1) { l = ldir[li].xyz; float ll = length(l); if (ll > 1e-8) l /= ll;\n"
+"      if (leye) { h = l + vpe; float hl = length(h); if (hl > 1e-8) h /= hl; } else h = lhalf[li].xyz; }\n"
+"    else { l = lpos[li].xyz - tpos; float d = length(l), range = lspc[li].w;\n"
+"      if (range > 0 && d > range) continue;\n"
+"      if (d > 1e-8) l /= d; float at = latt[li].x + latt[li].y * d + latt[li].z * d * d; att = at != 0 ? 1.0 / at : 1.0;\n"
+"      h = l + vpe; float hl = length(h); if (hl > 1e-8) h /= hl;\n"
+"      if (kind == 3) { float sd = dot(lsdir[li].xyz, l) + lsdir[li].w;\n"
+"        if (sd <= 0) att = 0; else if (sd < 1) { float fL = lfall[li].x, fM = lfall[li].y, fN = lfall[li].z, f = 0;\n"
+"          if (sd > -fL) { float den = fM * sd + fN; if (den == 0) f = 1; else if (den > 0) f = saturate((sd + fL) / den); }\n"
+"          att *= f; } } }\n"
+"    float ndl = max(0.0, dot(n, l)), ndh = max(0.0, dot(n, h)), pf = 0;\n"
+"    if (ndl > 0 && ndh > -sL) { float den = sM * ndh + sN; if (den == 0) pf = 10000.0;\n"
+"      else if (den > 0) pf = clamp((ndh + sL) / den, 0.0, 10000.0); }\n"
+"    d0.rgb += ca * lamb[li].xyz * att + cdf * ldif[li].xyz * (att * ndl);\n"
+"    d1.rgb += csp * lspc[li].xyz * (att * pf); } }\n"
+"VOF ffp_vs(FI i) {\n"
+"  VOF o; uint skin = fctl.x, cnt = 0; bool mix = false;\n"
+"  if (skin == 1) { cnt = 2; mix = true; } else if (skin == 2) cnt = 2; else if (skin == 3) { cnt = 3; mix = true; }\n"
+"  else if (skin == 4) cnt = 3; else if (skin == 5) { cnt = 4; mix = true; } else if (skin == 6) cnt = 4;\n"
+"  float4 pos = i.pos; float3 nin = i.nrm.xyz; bool haven = i.nrm.w != 0;\n"
+"  float4 e = 0; float3 n = 0; uint nm = cnt ? cnt : 1; float rest = 1.0;\n"
+"  [loop] for (uint k = 0; k < nm; k++) {\n"
+"    float w = 1.0;\n"
+"    if (cnt) { if (mix && k == cnt - 1) w = rest; else { w = i.wt[k]; rest -= w; } }\n"
+"    float4 r0 = fmv[k * 4], r1 = fmv[k * 4 + 1], r2 = fmv[k * 4 + 2], r3 = fmv[k * 4 + 3];\n"
+"    e += w * m4(r0, r1, r2, r3, pos);\n"
+"    n += w * float3(dot(r0.xyz, nin), dot(r1.xyz, nin), dot(r2.xyz, nin)); }\n"
+"  if (haven) { float nl = length(n); if (nl > 1e-8) n /= nl; } else n = float3(0, 0, 1);\n"
+"  float4 clip = m4(fm[0], fm[1], fm[2], fm[3], cnt ? e : pos);\n"
+"  float4 dv = i.dif, sv = i.spc, d0, d1;\n"
+"  bool lit = fctl2.x != 0 && haven;\n"
+"  if (lit) { float3 nl = n; if (fctl3.y != 0 && dot(nl, e.xyz) > 0) nl = -nl; ffp_light(e, nl, dv, sv, d0, d1); }\n"
+"  else { d0 = dv; d1 = sv; }\n"
+"  if (fctl2.y == 0) d1 = float4(0, 0, 0, 1);\n"
+"  else { if ((fctl.w & 1) == 0) { if (lit) d0.rgb += d1.rgb; d1 = sv; } if ((fctl.w & 0x20000) == 0) d1.a = 1.0; }\n"
+"  o.c0 = saturate(d0); o.c1 = saturate(d1);\n"
+"  float4 tc[4] = { i.t0, i.t1, i.t2, i.t3 };\n"
+"  float ul = length(e.xyz); float3 u = ul > 1e-8 ? e.xyz / ul : float3(0, 0, 0);\n"
+"  float3 r = u - 2.0 * dot(u, n) * n; float sl = length(float3(r.xy, r.z + 1.0)); float smv = sl > 1e-8 ? 1.0 / (2.0 * sl) : 0.0;\n"
+"  [unroll] for (uint st = 0; st < 4; st++) {\n"
+"    [unroll] for (uint j = 0; j < 4; j++) { uint g = ftg[st][j];\n"
+"      if (g == 0x2400) tc[st][j] = dot(ftp[st * 4 + j], e);\n"
+"      else if (g == 0x2401) tc[st][j] = dot(ftp[st * 4 + j], pos);\n"
+"      else if (g == 0x2402) { if (j < 2) tc[st][j] = r[j] * smv + 0.5; }\n"
+"      else if (g == 0x8511) { if (j < 3) tc[st][j] = n[j]; }\n"
+"      else if (g == 0x8512) { if (j < 3) tc[st][j] = r[j]; } }\n"
+"    if (ftmen[st] != 0) tc[st] = m4(ftm[st * 4], ftm[st * 4 + 1], ftm[st * 4 + 2], ftm[st * 4 + 3], tc[st]); }\n"
+"  o.t0 = tc[0]; o.t1 = tc[1]; o.t2 = tc[2]; o.t3 = tc[3];\n"
+"  o.fog = 1.0;\n"
+"  if (fctl2.z != 0) { uint gm = fctl2.w; float d;\n"
+"    if (gm == 1) d = length(e.xyz);\n"
+"    else if (gm == 2 || gm == 3) { d = dot(fplane.xyz, e.xyz) + fplane.w; if (gm == 3) d = abs(d); }\n"
+"    else d = i.fogv.x;\n"
+"    o.fog = fogf(d); }\n"
+"  float w = clip.w;\n"
+"  float sx = (clip.x + vpoff.x * w) * miscf.x, sy = (clip.y + vpoff.y * w) * miscf.y;\n"
+"  o.p = float4(sx * aa.x * inv_rt.x - w, w - sy * aa.y * inv_rt.y, (clip.z + vpoff.z * w) * zscale_inv, w);\n"
+"  o.cd = float2(clip.z, w - 1e-3);\n"
 "  return o; }\n";
 
 /* A triangle covering the viewport (from the vertex id), sampling t0. */
@@ -377,6 +478,44 @@ static int device_up(void)
         if (!s_rc_vs || !s_rc_ps || !s_rc_layout || !s_vbx || !s_rc_cb || !s_white || !s_white_cube) {
             fprintf(stderr, "[D3D11] combiner pipeline creation failed\n");
             return 0;
+        }
+    }
+    {
+        /* The fixed-function vertex stage (Nv2aFfpVertex in, the combiner
+         * pixel shader's inputs out). Optional: without it the executor
+         * keeps transforming on the CPU. */
+        D3D11_INPUT_ELEMENT_DESC el[] = {
+            { "POSITION",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,   D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "NORMAL",      0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "COLOR",       0, DXGI_FORMAT_B8G8R8A8_UNORM,     0, 48,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "COLOR",       1, DXGI_FORMAT_B8G8R8A8_UNORM,     0, 52,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD",    4, DXGI_FORMAT_R32G32_FLOAT,       0, 56,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 64,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 80,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 96,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 112, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        };
+        D3D11_BUFFER_DESC vd = { FFP_VB_BYTES, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
+                                 D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        D3D11_BUFFER_DESC id = { FFP_IB_BYTES, D3D11_USAGE_DYNAMIC, D3D11_BIND_INDEX_BUFFER,
+                                 D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        D3D11_BUFFER_DESC cd = { (sizeof(Nv2aFfpConstants) + 15) & ~15u, D3D11_USAGE_DYNAMIC,
+                                 D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        if (compile_src(k_rc_hlsl, "ffp_vs", "vs_5_0", &vsb)) {
+            ID3D11Device_CreateVertexShader(s_dev, ID3D10Blob_GetBufferPointer(vsb),
+                                            ID3D10Blob_GetBufferSize(vsb), NULL, &s_ffp_vs);
+            ID3D11Device_CreateInputLayout(s_dev, el, 10, ID3D10Blob_GetBufferPointer(vsb),
+                                           ID3D10Blob_GetBufferSize(vsb), &s_ffp_layout);
+            ID3D10Blob_Release(vsb);
+            ID3D11Device_CreateBuffer(s_dev, &vd, NULL, &s_ffp_vb);
+            ID3D11Device_CreateBuffer(s_dev, &id, NULL, &s_ffp_ib);
+            ID3D11Device_CreateBuffer(s_dev, &cd, NULL, &s_ffp_cb);
+        }
+        if (!s_ffp_vs || !s_ffp_layout || !s_ffp_vb || !s_ffp_ib || !s_ffp_cb) {
+            fprintf(stderr, "[D3D11] fixed-function vertex stage unavailable\n");
+            s_ffp_vs = NULL;
+            nv2a_backend_enable_ffp(0);
         }
     }
     {
@@ -784,10 +923,12 @@ typedef struct {
 
 #define MAX_TEX 512
 static TexEntry s_tex[MAX_TEX];
+static unsigned long long s_stat_tex_new, s_stat_tex_changed;
 
 static uint32_t tex_bytes_estimate(const Nv2aTexture *t)
 {
     if (t->cube && t->face_stride) return t->face_stride * 6;
+    if (t->face_stride) return t->face_stride;      /* exact: one face with its mips */
     if (t->pitch) return t->pitch * t->height;
     return t->width * t->height * 4 > 0x400000u ? 0x400000u : t->width * t->height;
 }
@@ -821,6 +962,69 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
         return e->srv;
     }
     {
+        /* DXT1/3/5 are BC1/2/3 block for block: upload the title's own blocks
+         * and mip chain instead of decoding every texel on the CPU (most of
+         * this game's textures are DXT1). VH_NO_BC=1 decodes as before. */
+        static int no_bc = -1;
+        DXGI_FORMAT bf = DXGI_FORMAT_UNKNOWN;
+        uint32_t bb = 0;
+        if (no_bc < 0) no_bc = getenv("VH_NO_BC") != NULL;
+        if (!no_bc && !t->texel_coords && !(t->width & 3) && !(t->height & 3)) {
+            if (t->color == 0x0C) { bf = DXGI_FORMAT_BC1_UNORM; bb = 8; }
+            else if (t->color == 0x0E) { bf = DXGI_FORMAT_BC2_UNORM; bb = 16; }
+            else if (t->color == 0x0F) { bf = DXGI_FORMAT_BC3_UNORM; bb = 16; }
+        }
+        if (bb) {
+            uint32_t cube = (t->cube && t->face_stride) ? 1u : 0u, faces = cube ? 6u : 1u, f, lv;
+            uint32_t levels = t->levels ? t->levels : 1, maxl = 1;
+            D3D11_TEXTURE2D_DESC d;
+            while ((t->width >> maxl) || (t->height >> maxl)) maxl++;
+            if (levels > maxl) levels = maxl;
+            if (e && e->mips != levels) {          /* same key, different chain */
+                ID3D11ShaderResourceView_Release(e->srv);
+                ID3D11Texture2D_Release(e->tex);
+                memset(e, 0, sizeof *e);
+                e = NULL;
+            }
+            if (e) s_stat_tex_changed++; else s_stat_tex_new++;
+            if (!e) {
+                e = lru;
+                if (e->srv) ID3D11ShaderResourceView_Release(e->srv);
+                if (e->tex) ID3D11Texture2D_Release(e->tex);
+                memset(e, 0, sizeof *e);
+                memset(&d, 0, sizeof d);
+                d.Width = t->width; d.Height = t->height; d.MipLevels = levels; d.ArraySize = faces;
+                d.Format = bf; d.SampleDesc.Count = 1;
+                d.Usage = D3D11_USAGE_DEFAULT;
+                d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                d.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
+                if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &e->tex))) {
+                    memset(e, 0, sizeof *e);
+                    return NULL;
+                }
+                ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)e->tex, NULL, &e->srv);
+                e->offset = t->offset; e->w = t->width; e->h = t->height;
+                e->pitch = t->pitch; e->color = t->color; e->palette = t->palette; e->cube = cube;
+                e->mips = levels;
+            }
+            for (f = 0; f < faces; f++) {
+                uint32_t off = t->offset + f * t->face_stride;
+                for (lv = 0; lv < levels; lv++) {
+                    uint32_t w = t->width >> lv, hh = t->height >> lv, bw, bh;
+                    if (!w) w = 1;
+                    if (!hh) hh = 1;
+                    bw = (w + 3) / 4; bh = (hh + 3) / 4;
+                    ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)e->tex,
+                                                          f * levels + lv, NULL, GUEST(off), bw * bb, 0);
+                    off += bw * bh * bb;
+                }
+            }
+            e->hash = h;
+            e->last_use = ++s_clock;
+            return e->srv;
+        }
+    }
+    {
         uint32_t cube = (t->cube && t->face_stride) ? 1u : 0u, faces = cube ? 6u : 1u, f;
         size_t face_px = (size_t)t->width * t->height;
         uint32_t *px = scratch(face_px * faces);
@@ -833,6 +1037,16 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
             face.cube = 0;
             if (!nv2a_backend_decode_texture(&face, px + f * face_px))
                 return NULL;
+        }
+        if (e) s_stat_tex_changed++; else s_stat_tex_new++;
+        {
+            static int lg = -1;
+            if (lg < 0) { const char *v = getenv("VH_TEX_LOG"); lg = v ? atoi(v) : 0; }
+            if (lg > 0 && e) {
+                lg--;
+                fprintf(stderr, "[D3D11] tex changed %08X %ux%u fmt %02X pitch %u pal %08X cube %u levels %u\n",
+                        t->offset, t->width, t->height, t->color, t->pitch, t->palette, t->cube, t->levels);
+            }
         }
         if (!e) {
             e = lru;
@@ -1100,8 +1314,9 @@ static void set_output_state(const Nv2aRenderState *r)
 
 static unsigned long long s_stat_rc_draws;
 
-/* The register-combiner path: two vertex streams, four stages. */
-static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
+/* Combiner constants, textures, shaders and output state for one batch. */
+static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader *vs,
+                   ID3D11InputLayout *layout)
 {
     const Nv2aRenderState *r = b->state;
     const Nv2aCombiner *rc = b->combiner;
@@ -1109,7 +1324,6 @@ static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
     RcConsts k;
     ID3D11ShaderResourceView *srv2[4], *srvc[4];
     ID3D11SamplerState *ss[4];
-    uint32_t done = 0;
     int st;
     LONGLONG tt;
 
@@ -1160,12 +1374,12 @@ static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
 
     if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_rc_cb, 0,
                                        D3D11_MAP_WRITE_DISCARD, 0, &m)))
-        return;
+        return 0;
     memcpy(m.pData, &k, sizeof k);
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_rc_cb, 0);
 
-    ID3D11DeviceContext_IASetInputLayout(s_ctx, s_rc_layout);
-    ID3D11DeviceContext_VSSetShader(s_ctx, s_rc_vs, NULL, 0);
+    ID3D11DeviceContext_IASetInputLayout(s_ctx, layout);
+    ID3D11DeviceContext_VSSetShader(s_ctx, vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(s_ctx, s_rc_ps, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
     ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
@@ -1173,7 +1387,16 @@ static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
     ID3D11DeviceContext_PSSetShaderResources(s_ctx, 4, 4, srvc);
     ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 4, ss);
     set_output_state(r);
+    return 1;
+}
 
+/* The register-combiner path: two vertex streams, four stages. */
+static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
+{
+    uint32_t done = 0;
+
+    if (!rc_bind(s, b, s_rc_vs, s_rc_layout))
+        return;
     while (done < b->count) {
         UINT cap_v = (VB_BYTES / sizeof(Nv2aVertex)) / 3 * 3 - 6;
         UINT n = b->count - done;
@@ -1193,6 +1416,40 @@ static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
     s_stat_rc_draws++;
 }
 
+/* An untransformed fixed-function batch: the vertex stage runs in ffp_vs,
+ * the pixels through the same combiner shader as draw_rc. */
+static unsigned long long s_stat_ffp_draws;
+static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader *vs,
+                   ID3D11InputLayout *layout);
+
+static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
+{
+    const Nv2aFfpBatch *f = b->ffp;
+    D3D11_MAPPED_SUBRESOURCE m;
+    UINT vbytes = f->nvertices * (UINT)sizeof(Nv2aFfpVertex);
+    UINT ibytes = f->nindices * 4u;
+    UINT vo, io, stride = sizeof(Nv2aFfpVertex);
+
+    if (!s_ffp_vs || vbytes > FFP_VB_BYTES || ibytes > FFP_IB_BYTES)
+        return;
+    if (!rc_bind(s, b, s_ffp_vs, s_ffp_layout))
+        return;
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_ffp_cb, 0,
+                                       D3D11_MAP_WRITE_DISCARD, 0, &m)))
+        return;
+    memcpy(m.pData, f->k, sizeof *f->k);
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_ffp_cb, 0);
+    vo = vb_put(s_ffp_vb, &s_ffp_vb_pos, FFP_VB_BYTES, f->vertices, vbytes);
+    io = vb_put(s_ffp_ib, &s_ffp_ib_pos, FFP_IB_BYTES, f->indices, ibytes);
+    if (vo == ~0u || io == ~0u)
+        return;
+    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 1, 1, &s_ffp_cb);
+    ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_ffp_vb, &stride, &vo);
+    ID3D11DeviceContext_IASetIndexBuffer(s_ctx, s_ffp_ib, DXGI_FORMAT_R32_UINT, io);
+    ID3D11DeviceContext_DrawIndexed(s_ctx, f->nindices, 0, 0);
+    s_stat_ffp_draws++;
+}
+
 static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
 {
     const Nv2aRenderState *r = b->state;
@@ -1207,6 +1464,10 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         return;
     if (no_rc < 0)
         no_rc = getenv("VH_NO_RC") != NULL;
+    if (b->ffp) {
+        draw_ffp(s, b);
+        goto done_draw;
+    }
     if (b->ex && b->combiner && !no_rc) {
         draw_rc(s, b);
         goto done_draw;
@@ -1416,9 +1677,11 @@ static void be_flip(void)
         QueryPerformanceFrequency(&f);
         ms = 1000.0 / (double)f.QuadPart / nf;
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
-                " | rc %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
+                " | rc %llu ffp %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
-                (now - t0) / 1000.0, s_stat_rc_draws, s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
+                (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_tex_new, s_stat_tex_changed,
+                s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
+        s_stat_ffp_draws = s_stat_tex_new = s_stat_tex_changed = 0;
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
         s_stat_rc_draws = 0;
@@ -1431,5 +1694,6 @@ static const Nv2aBackend s_backend = { be_clear, be_draw, be_flip };
 void gabriel_d3d11_backend_register(void)
 {
     nv2a_backend_register_with_present_sync(&s_backend, be_present_sync);
+    nv2a_backend_enable_ffp(1);
     fprintf(stderr, "[D3D11] NV2A back end registered (VH_RENDERER=cpu for the CPU rasteriser)\n");
 }

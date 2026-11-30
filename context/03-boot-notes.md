@@ -303,3 +303,25 @@ intro movie (~50-100 s); `start` skips it -> title menu (Continue highlighted) -
 France — three years later" -> `start` x2 -> Notre Dame gameplay. Stick, pickups (power glyph) and HUD
 work (`logs/rc/live_gameplay.png`). `RECOMP_PAD_PRESS` toggles pause every pulse, so fps
 comparisons from it are unreliable (one run sat in the pause menu throughout).
+
+## Fixed-function vertex stage on the GPU; native BC textures — 2026-11-30
+
+With lighting/skinning/texgen done on the CPU, gameplay (same scene, driven by `RECOMP_PAD_LIVE`)
+ran ~15 fps with the executor thread saturated. Toolkit patch: `nv2a_backend_enable_ffp(1)` makes
+the executor hand fixed-function batches over untransformed (`Nv2aBatch.ffp`: one
+`Nv2aFfpVertex` per distinct index, a triangle-list index buffer, and `Nv2aFfpConstants`, a
+cbuffer-shaped snapshot of matrices, lights, texgen, fog and control words). The back end's
+`ffp_vs` is a line-for-line port of `ffp_vertex`/`ffp_light`/texgen/fog (xemu vsh-ff.c rules);
+near-plane and w clipping become `SV_ClipDistance` (clip.z >= 0, w >= 1e-3) instead of CPU
+Sutherland-Hodgman; pixels go through the same combiner shader. `RECOMP_FFP_CPU=1` keeps the old
+path for A/B. Result: 14.8 -> 29.8 fps in the same gameplay stretch, identical image.
+
+Then textures: `backend_tex_desc` passed SET_TEXTURE_CONTROL1's stale pitch (2560, the frame
+buffer's) for swizzled/DXT textures. The back end hashed pitch x height bytes — neighbouring
+memory — so ~4 textures per frame "changed" and were re-decoded texel by texel, and the mip chain
+was dropped (levels forced to 1). Now pitch/levels are only linear-format values and
+`face_stride` always carries the exact byte span; the back end uploads DXT1/3/5 as BC1/2/3 with
+the game's own mips (`VH_NO_BC=1` decodes as before). Gameplay: 0 texture re-uploads, tex time
+5.4 -> 2.2 ms/frame; 30 fps (the game's cap) at VH_SCALE 1, 2 and 3; logos/intro ~56 fps.
+Changing every frame now: only the 512x512 format-0x24 (YUV 4:2:2) movie textures, as expected.
+`VH_TEX_LOG=n` logs the first n texture re-uploads.
