@@ -158,3 +158,66 @@ index 0f1c02e..818f1fd 100644
              if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
                  mask &= ~NV2A_ACK_PMC_INTR_PCRTC;
              else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)
+diff --git a/src/video/fb_present.c b/src/video/fb_present.c
+index cee70c0..59c131c 100644
+--- a/src/video/fb_present.c
++++ b/src/video/fb_present.c
+@@ -47,6 +47,32 @@
+ extern ptrdiff_t xbox_GetMemoryOffset(void);
+ 
+ static volatile LONG s_fb_running;
++
++/* An external presenter (a game project's renderer with a swap chain of its
++ * own on this window): while it is on, this thread stops drawing -- no GDI
++ * blit, and the RECOMP_D3D_PRESENT swap chain is released, since a window
++ * takes one presenter -- but keeps pumping messages (keys, close, F11), the
++ * title bar and the frame dumps. */
++static HWND          s_fb_hwnd;
++static volatile LONG s_fb_external;       /* requested by the presenter */
++static volatile LONG s_fb_external_ready; /* this thread has stepped aside */
++
++HWND xbox_FramebufferWindowHwnd(void)
++{
++    return s_fb_running ? s_fb_hwnd : NULL;
++}
++
++void xbox_FramebufferWindowSetExternal(int on)
++{
++    InterlockedExchange(&s_fb_external, on ? 1 : 0);
++    if (!on)
++        InterlockedExchange(&s_fb_external_ready, 0);
++}
++
++int xbox_FramebufferWindowExternalReady(void)
++{
++    return InterlockedCompareExchange(&s_fb_external_ready, 0, 0) != 0;
++}
+ static uint32_t      s_fb_va, s_fb_pitch, s_fb_width = 640, s_fb_height = 480;
+ static uint32_t     *s_rgb;           /* converted 32-bit copy for GDI */
+ 
+@@ -542,6 +568,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+         return 0;
+     }
+     hdc = GetDC(hwnd);
++    s_fb_hwnd = hwnd;
+     {
+         const char *fs = getenv("RECOMP_FULLSCREEN");
+         if (fs && *fs && *fs != '0')
+@@ -572,7 +599,16 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+             TranslateMessage(&msg);
+             DispatchMessageA(&msg);
+         }
+-        if (s_rgb && fb_copy_presented_frame(s_rgb)) {
++        if (InterlockedCompareExchange(&s_fb_external, 0, 0)) {
++            if (!s_fb_external_ready) {
++                if (gpu_present_active())
++                    gpu_present_shutdown();
++                InterlockedExchange(&s_fb_external_ready, 1);
++            }
++            /* Kept for the dumps only. */
++            if (s_rgb)
++                fb_copy_presented_frame(s_rgb);
++        } else if (s_rgb && fb_copy_presented_frame(s_rgb)) {
+             /* A finished frame, published by the flip. Copied into s_rgb so
+              * the dump path and GDI see one consistent image even if the
+              * next flip lands mid-blit. */

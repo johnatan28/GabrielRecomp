@@ -158,3 +158,37 @@ Fixes (toolkit patch, see `tools/patches/README.md`):
 Result: gameplay **33–37 fps** (was 24–25), frames identical on the contact sheet. Executor 85% CPU,
 15% idle. Remaining executor cost: `raster_xf_clipped` 24%, `ffp_vertex` 25% (lighting 15%).
 `RECOMP_D3D_PRESENT=1` (toolkit's D3D11 window presenter) replaces the GDI blit; now in `run-dev.bat`.
+
+## Boot 30–31 — 2026-11-30: own swap chain, async readback, resolution scaling
+
+`src/gpu/d3d11_backend.c` now presents itself: a flip-model swap chain (`FLIP_DISCARD`, 2 buffers)
+on the toolkit window's HWND, created on the first flip after the window has stepped aside
+(toolkit patch: `xbox_FramebufferWindowSetExternal()` — the window releases its own D3D11 presenter,
+stops drawing, keeps keys/F11/title/dumps). The finished surface is blitted 4:3-letterboxed into
+the back buffer, `Present(0)` (`VH_VSYNC=1` for interval 1); resizing / F11 resize the buffers.
+
+- Readback into guest memory is asynchronous: the flip copies the surface to one of two staging
+  textures and maps the previous flip's — no GPU stall, guest memory one frame behind.
+  `VH_READBACK=sync` restores the old behaviour, `VH_PRESENT=toolkit` hands presentation back
+  to the window (readback then synchronous, as the window shows guest memory).
+- `VH_SCALE=N` (1–4, default 1): every colour/depth surface is N× its guest size; viewport scaled,
+  vertex maths unchanged (positions stay in guest pixels). Guest-written surfaces are uploaded
+  through a guest-size texture and stretched; readback resolves through a guest-size target.
+  At 2× the window shows a real 1280×960 image (sharp edges and text), reflections intact.
+- PVIDEO overlay: the NV2A device model is not instantiated in this configuration
+  (`nv2a_hook_pvideo_snapshot` fails), and the logos/intro XMVs play anyway — Van Helsing draws its
+  movies as textures, so the presenter needs no overlay composition.
+- `scripts/grab_window.py` captures the window client area (PrintWindow, PW_RENDERFULLCONTENT —
+  works with flip-model swap chains) for visual checks of what the player sees.
+
+A/B, Notre Dame gameplay, mean of the last five 10 s windows: toolkit presenter 30.4 fps; own
+swap chain 30.3 / 32.4; own at 2× 31.4. Run-to-run variance (where the Start pulses land) is larger
+than any difference: the presenter costs nothing and 2× is free on this GPU.
+
+### Known issue: rare hang during USB init
+Two of ~25 boots stopped at exactly the same log line (593 lines; after
+`KeConnectInterrupt: vector 1 -> routine 0x0020796E context 0x01091D78`, when the framebuffer window
+opens, before the first `[OHCI0] raised ... ISR claimed it`). Seen before the presenter changes too;
+0/10 in a dedicated repro loop. The `cli`/`sti` no-ops reached there (`sub_00207A5C`, XPP) only guard a
+frame-number/timer read pair, so they are not an obvious cause. Next time: `RECOMP_WATCHDOG_SECS=20`
+to get the stuck thread's stack.

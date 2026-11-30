@@ -10,7 +10,8 @@
 | 5 | Boot bring-up: logos, XMV intro, title menu, cutscene, **gameplay in Notre Dame (M00)** | Done (2026-11-29) |
 | 5b | Direct3D 11 back end (`src/gpu/d3d11_backend.c`): gameplay ~24 fps, reflections OK | Done (2026-11-29) |
 | 5c | Executor profiling + fixes (vertex cache, hot getenv): gameplay ~25 -> ~35 fps; `scripts/prof.py` sampling profiler | Done (2026-11-30) |
-| 5d | Renderer accuracy (combiners, fog) + own swap chain / resolution scaling | Next |
+| 5d | Own swap chain on the toolkit window, async readback, `VH_SCALE` internal resolution (2× = 1280×960, no fps cost) | Done (2026-11-30) |
+| 5e | Renderer accuracy: register combiners, texture stages 1–3, fog (models too dark) | Next |
 | 6 | Audio (DirectSound + DSP image), XMV movies, input, saves | Pending |
 | 7 | Playable start-to-finish; widescreen / high FPS / resolution options | Pending |
 | 8 | Release pipeline: build-on-player-PC `--prepare`, RecompLauncher listing | Pending |

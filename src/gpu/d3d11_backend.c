@@ -16,14 +16,24 @@
  *     Other textures are decoded from guest memory with the executor's own
  *     decoder (nv2a_backend_decode_texture) and cached, keyed by address /
  *     size / format and a sparse content hash.
- *   - At each flip (present_sync) the surface drawn last is read back into
- *     guest memory, so the toolkit's framebuffer window, frame dumps and any
- *     guest code reading the frame see it. A surface the guest changed behind
- *     our back (hash differs from our last readback) is uploaded on bind.
+ *   - At each flip (present_sync) the surface drawn last is presented through
+ *     a flip-model swap chain of ours on the toolkit's window
+ *     (RECOMP_FB_WINDOW; the window keeps keys, title and dumps and stops
+ *     drawing), scaled and letterboxed on the GPU.
+ *   - The same surface is copied back into guest memory one flip later
+ *     (asynchronous: no GPU stall), so frame dumps and any guest code reading
+ *     the frame see it. A surface the guest changed behind our back (hash
+ *     differs from our last readback) is uploaded on bind.
+ *   - VH_SCALE=N (1-4, default 1 = original 640x480) renders every surface at
+ *     N times its size; readback downsamples, uploads upsample.
+ *
+ * Switches: VH_PRESENT=toolkit leaves presentation to the toolkit window
+ * (then the readback is synchronous, as it needs the frame at the flip);
+ * VH_READBACK=sync forces the synchronous readback; VH_NO_READBACK=1 skips
+ * it (diagnostic: guest memory and dumps go stale).
  *
  * Everything runs on the executor's poll thread, one call at a time; the
- * device is created lazily on the first call. No window: presentation stays
- * with the toolkit (RECOMP_FB_WINDOW).
+ * device is created lazily on the first call.
  *
  * Not modelled yet (the Nv2aBatch interface does not carry them): register
  * combiners and texture stages 1-3 (stage 0 is modulated by the diffuse
@@ -35,6 +45,7 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #include <d3dcompiler.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -59,6 +70,10 @@ static ID3D11Buffer        *s_vb;
 static ID3D11Buffer        *s_cb;
 static ID3D11RasterizerState *s_rs;
 static UINT                 s_vb_pos;
+static ID3D11VertexShader  *s_blit_vs;
+static ID3D11PixelShader   *s_blit_ps;
+static ID3D11SamplerState  *s_blit_linear, *s_blit_point;
+static UINT                 s_scale = 1;      /* VH_SCALE */
 
 #define VB_BYTES (8u << 20)
 
@@ -99,10 +114,18 @@ static const char *k_hlsl =
 "    if (!ok) discard; }\n"
 "  return c; }\n";
 
-static int compile(const char *entry, const char *target, ID3DBlob **out)
+/* A triangle covering the viewport (from the vertex id), sampling t0. */
+static const char *k_blit_hlsl =
+"Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"
+"struct BO { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
+"BO blit_vs(uint i : SV_VertexID) { BO o; float2 q = float2((i << 1) & 2, i & 2);\n"
+"  o.uv = q; o.p = float4(q * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
+"float4 blit_ps(BO i) : SV_Target { return float4(t0.Sample(s0, i.uv).rgb, 1); }\n";
+
+static int compile_src(const char *src, const char *entry, const char *target, ID3DBlob **out)
 {
     ID3DBlob *err = NULL;
-    HRESULT hr = D3DCompile(k_hlsl, strlen(k_hlsl), "gabriel_nv2a", NULL, NULL,
+    HRESULT hr = D3DCompile(src, strlen(src), "gabriel_nv2a", NULL, NULL,
                             entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, out, &err);
     if (FAILED(hr)) {
         fprintf(stderr, "[D3D11] shader %s failed: %s\n", entry,
@@ -112,6 +135,11 @@ static int compile(const char *entry, const char *target, ID3DBlob **out)
     }
     if (err) ID3D10Blob_Release(err);
     return 1;
+}
+
+static int compile(const char *entry, const char *target, ID3DBlob **out)
+{
+    return compile_src(k_hlsl, entry, target, out);
 }
 
 static int device_up(void)
@@ -153,6 +181,34 @@ static int device_up(void)
     ID3D10Blob_Release(vsb);
     ID3D10Blob_Release(psb);
     {
+        D3D11_SAMPLER_DESC sd;
+        if (!compile_src(k_blit_hlsl, "blit_vs", "vs_5_0", &vsb)
+            || !compile_src(k_blit_hlsl, "blit_ps", "ps_5_0", &psb))
+            return 0;
+        ID3D11Device_CreateVertexShader(s_dev, ID3D10Blob_GetBufferPointer(vsb),
+                                        ID3D10Blob_GetBufferSize(vsb), NULL, &s_blit_vs);
+        ID3D11Device_CreatePixelShader(s_dev, ID3D10Blob_GetBufferPointer(psb),
+                                       ID3D10Blob_GetBufferSize(psb), NULL, &s_blit_ps);
+        ID3D10Blob_Release(vsb);
+        ID3D10Blob_Release(psb);
+        memset(&sd, 0, sizeof sd);
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        ID3D11Device_CreateSamplerState(s_dev, &sd, &s_blit_linear);
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        ID3D11Device_CreateSamplerState(s_dev, &sd, &s_blit_point);
+        if (!s_blit_vs || !s_blit_ps || !s_blit_linear || !s_blit_point) {
+            fprintf(stderr, "[D3D11] blit resources failed\n");
+            return 0;
+        }
+    }
+    {
+        const char *e = getenv("VH_SCALE");
+        int n = e ? atoi(e) : 1;
+        s_scale = (UINT)(n >= 1 && n <= 4 ? n : 1);
+    }
+    {
         D3D11_BUFFER_DESC bd = { VB_BYTES, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
                                  D3D11_CPU_ACCESS_WRITE, 0, 0 };
         D3D11_BUFFER_DESC cd = { sizeof(Consts), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
@@ -181,7 +237,7 @@ static int device_up(void)
         ID3D11DeviceContext_RSSetState(s_ctx, s_rs);
     }
     s_failed = 0;
-    fprintf(stderr, "[D3D11] NV2A back end up (hardware device)\n");
+    fprintf(stderr, "[D3D11] NV2A back end up (hardware device, internal scale %ux)\n", s_scale);
     return 1;
 }
 
@@ -207,9 +263,9 @@ typedef struct {
     ID3D11Texture2D *tex;
     ID3D11RenderTargetView *rtv;
     ID3D11ShaderResourceView *srv;
-    ID3D11Texture2D *staging;
     uint64_t guest_hash;     /* hash of guest memory after our last readback/upload */
     unsigned last_use;
+    unsigned gen;            /* identity across slot reuse (pending readbacks) */
 } Target;
 
 typedef struct {
@@ -240,6 +296,67 @@ static uint32_t *scratch(size_t px)
 
 static uint32_t surface_bytes(const Target *t) { return t->pitch * t->h; }
 
+/* ── GPU blit (scaling, presentation) ─────────────────────────────────── */
+
+/* src stretched into dst's rectangle. Leaves the NV2A pipeline bound again,
+ * with no surface: the next clear/draw rebinds its own. */
+static void blit(ID3D11ShaderResourceView *src, ID3D11RenderTargetView *dst,
+                 float x, float y, float w, float h, int linear)
+{
+    D3D11_VIEWPORT vp = { x, y, w, h, 0, 1 };
+    ID3D11ShaderResourceView *none = NULL;
+    ID3D11SamplerState *ss = linear ? s_blit_linear : s_blit_point;
+    ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &dst, NULL);
+    ID3D11DeviceContext_OMSetBlendState(s_ctx, NULL, NULL, 0xFFFFFFFFu);
+    ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, NULL, 0);
+    ID3D11DeviceContext_RSSetViewports(s_ctx, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(s_ctx, NULL);
+    ID3D11DeviceContext_VSSetShader(s_ctx, s_blit_vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s_ctx, s_blit_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 1, &src);
+    ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 1, &ss);
+    ID3D11DeviceContext_Draw(s_ctx, 3, 0);
+    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 1, &none);
+    ID3D11DeviceContext_IASetInputLayout(s_ctx, s_layout);
+    ID3D11DeviceContext_VSSetShader(s_ctx, s_vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s_ctx, s_ps, NULL, 0);
+    s_bound_rt = NULL;
+    s_bound_zt = NULL;
+}
+
+/* A guest-size (unscaled) BGRA8 texture, recreated when the size changes:
+ * the upload source and the readback resolve target when VH_SCALE > 1. */
+typedef struct {
+    UINT w, h;
+    ID3D11Texture2D *tex;
+    ID3D11ShaderResourceView *srv;
+    ID3D11RenderTargetView *rtv;
+} Native;
+
+static Native s_up, s_res;
+
+static int native_get(Native *n, UINT w, UINT h)
+{
+    D3D11_TEXTURE2D_DESC d;
+    if (n->tex && n->w == w && n->h == h)
+        return 1;
+    if (n->srv) ID3D11ShaderResourceView_Release(n->srv);
+    if (n->rtv) ID3D11RenderTargetView_Release(n->rtv);
+    if (n->tex) ID3D11Texture2D_Release(n->tex);
+    memset(n, 0, sizeof *n);
+    memset(&d, 0, sizeof d);
+    d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &n->tex)))
+        return 0;
+    ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)n->tex, NULL, &n->srv);
+    ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)n->tex, NULL, &n->rtv);
+    n->w = w; n->h = h;
+    return n->srv && n->rtv;
+}
+
 static void target_upload(Target *t)
 {
     uint32_t *px = scratch((size_t)t->w * t->h), x, y;
@@ -258,28 +375,48 @@ static void target_upload(Target *t)
             }
         }
     }
-    ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)t->tex, 0, NULL,
-                                          px, t->w * 4, 0);
+    if (s_scale == 1) {
+        ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)t->tex, 0, NULL,
+                                              px, t->w * 4, 0);
+    } else if (native_get(&s_up, t->w, t->h)) {
+        ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)s_up.tex, 0, NULL,
+                                              px, t->w * 4, 0);
+        blit(s_up.srv, t->rtv, 0, 0, (float)(t->w * s_scale), (float)(t->h * s_scale), 1);
+    }
     t->guest_hash = sparse_hash(t->va, surface_bytes(t));
 }
 
-static void target_readback(Target *t)
+/* ── readback into guest memory ──────────────────────────────────────── */
+
+/* Two staging copies in flight: the flip enqueues a copy of the finished
+ * surface and completes the previous flip's, which the GPU is done with by
+ * then -- one frame of latency in guest memory and no stall. Completion
+ * finds the target by its generation, so a surface recycled meanwhile is
+ * simply skipped. */
+typedef struct {
+    ID3D11Texture2D *staging;
+    UINT w, h;
+    unsigned gen;
+    int pending;
+} Readback;
+
+static Readback s_rb[2];
+static int      s_rb_next;
+static unsigned s_target_gen;
+
+static void readback_complete(Readback *r)
 {
     D3D11_MAPPED_SUBRESOURCE m;
+    Target *t = NULL;
     uint32_t x, y;
-    if (!t || !t->tex) return;
-    if (!t->staging) {
-        D3D11_TEXTURE2D_DESC d;
-        ID3D11Texture2D_GetDesc(t->tex, &d);
-        d.Usage = D3D11_USAGE_STAGING;
-        d.BindFlags = 0;
-        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        d.MiscFlags = 0;
-        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &t->staging)))
-            return;
-    }
-    ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)t->staging, (ID3D11Resource *)t->tex);
-    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)t->staging, 0, D3D11_MAP_READ, 0, &m)))
+    int i;
+    if (!r->pending) return;
+    r->pending = 0;
+    for (i = 0; i < MAX_TARGETS; i++)
+        if (s_rt[i].tex && s_rt[i].gen == r->gen) { t = &s_rt[i]; break; }
+    if (!t || t->w != r->w || t->h != r->h)
+        return;
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)r->staging, 0, D3D11_MAP_READ, 0, &m)))
         return;
     for (y = 0; y < t->h; y++) {
         const uint8_t *src = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
@@ -295,15 +432,57 @@ static void target_readback(Target *t)
             }
         }
     }
-    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)t->staging, 0);
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)r->staging, 0);
     t->guest_hash = sparse_hash(t->va, surface_bytes(t));
+}
+
+static void readback_enqueue(Readback *r, Target *t)
+{
+    if (r->pending)
+        readback_complete(r);
+    if (!r->staging || r->w != t->w || r->h != t->h) {
+        D3D11_TEXTURE2D_DESC d;
+        if (r->staging) ID3D11Texture2D_Release(r->staging);
+        r->staging = NULL;
+        memset(&d, 0, sizeof d);
+        d.Width = t->w; d.Height = t->h; d.MipLevels = 1; d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &r->staging)))
+            return;
+        r->w = t->w; r->h = t->h;
+    }
+    if (s_scale == 1) {
+        ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)r->staging, (ID3D11Resource *)t->tex);
+    } else {
+        if (!native_get(&s_res, t->w, t->h))
+            return;
+        blit(t->srv, s_res.rtv, 0, 0, (float)t->w, (float)t->h, 1);
+        ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)r->staging, (ID3D11Resource *)s_res.tex);
+    }
+    r->gen = t->gen;
+    r->pending = 1;
+}
+
+/* sync: the frame is in guest memory when this returns (the toolkit window
+ * presents from there). async: the previous flip's frame is. */
+static void target_readback(Target *t, int sync)
+{
+    if (!t || !t->tex) return;
+    if (sync) {
+        readback_enqueue(&s_rb[0], t);
+        readback_complete(&s_rb[0]);
+        return;
+    }
+    readback_complete(&s_rb[s_rb_next ^ 1]);
+    readback_enqueue(&s_rb[s_rb_next], t);
+    s_rb_next ^= 1;
 }
 
 static void target_free(Target *t)
 {
     if (t->srv) ID3D11ShaderResourceView_Release(t->srv);
     if (t->rtv) ID3D11RenderTargetView_Release(t->rtv);
-    if (t->staging) ID3D11Texture2D_Release(t->staging);
     if (t->tex) ID3D11Texture2D_Release(t->tex);
     memset(t, 0, sizeof *t);
 }
@@ -337,7 +516,8 @@ static Target *target_get(const Nv2aSurface *s)
         target_free(lru);
         t = lru;
         memset(&d, 0, sizeof d);
-        d.Width = s->width; d.Height = s->height; d.MipLevels = 1; d.ArraySize = 1;
+        d.Width = s->width * s_scale; d.Height = s->height * s_scale;
+        d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -349,6 +529,7 @@ static Target *target_get(const Nv2aSurface *s)
         ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
         t->va = s->color_va; t->w = s->width; t->h = s->height;
         t->pitch = s->pitch; t->bpp = s->bytes_per_pixel;
+        t->gen = ++s_target_gen;
         target_upload(t);
     } else if (sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
         target_upload(t);               /* the guest wrote it behind our back */
@@ -376,7 +557,7 @@ static DepthTarget *depth_get(uint32_t va, uint32_t w, uint32_t h)
         memset(lru, 0, sizeof *lru);
         z = lru;
         memset(&d, 0, sizeof d);
-        d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
+        d.Width = w * s_scale; d.Height = h * s_scale; d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &z->tex))) {
@@ -403,7 +584,7 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
     if (!t) return 0;
     z = depth_get(zeta_va, s->width, s->height);
     if (t != s_bound_rt || z != s_bound_zt) {
-        D3D11_VIEWPORT vp = { 0, 0, (float)t->w, (float)t->h, 0, 1 };
+        D3D11_VIEWPORT vp = { 0, 0, (float)(t->w * s_scale), (float)(t->h * s_scale), 0, 1 };
         ID3D11ShaderResourceView *none = NULL;
         ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 1, &none);
         ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &t->rtv, z ? z->dsv : NULL);
@@ -757,13 +938,143 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     s_t_draw += qpc() - t0;
 }
 
+/* ── presentation: a swap chain of ours on the toolkit's window ──────── */
+
+extern HWND xbox_FramebufferWindowHwnd(void);
+extern void xbox_FramebufferWindowSetExternal(int on);
+extern int  xbox_FramebufferWindowExternalReady(void);
+
+static IDXGISwapChain1        *s_chain;
+static ID3D11RenderTargetView *s_bb_rtv;
+static UINT                    s_bb_w, s_bb_h;
+static HWND                    s_hwnd;
+static int                     s_present_mode = -1;   /* 0 toolkit, 1 ours */
+static UINT                    s_vsync;
+
+static int bb_rtv(void)
+{
+    ID3D11Texture2D *back = NULL;
+    if (FAILED(IDXGISwapChain1_GetBuffer(s_chain, 0, &IID_ID3D11Texture2D, (void **)&back)))
+        return 0;
+    ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)back, NULL, &s_bb_rtv);
+    ID3D11Texture2D_Release(back);
+    return s_bb_rtv != NULL;
+}
+
+static void client_size(UINT *w, UINT *h)
+{
+    RECT r;
+    GetClientRect(s_hwnd, &r);
+    *w = r.right > r.left ? (UINT)(r.right - r.left) : 0;
+    *h = r.bottom > r.top ? (UINT)(r.bottom - r.top) : 0;
+}
+
+/* 1 once our swap chain is up. The window is asked to step aside first
+ * (it releases its own D3D11 presenter, a window takes one), so this
+ * usually succeeds on the flip after the first. */
+static int presenter_ready(void)
+{
+    IDXGIDevice *dxdev = NULL;
+    IDXGIAdapter *ad = NULL;
+    IDXGIFactory2 *fac = NULL;
+    DXGI_SWAP_CHAIN_DESC1 d;
+    HRESULT hr;
+
+    if (s_chain) return 1;
+    if (s_present_mode < 0) {
+        const char *e = getenv("VH_PRESENT"), *v = getenv("VH_VSYNC");
+        s_present_mode = (e && !strcmp(e, "toolkit")) ? 0 : 1;
+        s_vsync = (v && *v == '1') ? 1u : 0u;
+    }
+    if (!s_present_mode) return 0;
+    if (!(s_hwnd = xbox_FramebufferWindowHwnd())) return 0;
+    xbox_FramebufferWindowSetExternal(1);
+    if (!xbox_FramebufferWindowExternalReady()) return 0;
+
+    client_size(&s_bb_w, &s_bb_h);
+    if (!s_bb_w || !s_bb_h) { s_bb_w = 640; s_bb_h = 480; }
+    memset(&d, 0, sizeof d);
+    d.Width = s_bb_w; d.Height = s_bb_h;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 2;
+    d.Scaling = DXGI_SCALING_STRETCH;
+    d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    hr = ID3D11Device_QueryInterface(s_dev, &IID_IDXGIDevice, (void **)&dxdev);
+    if (SUCCEEDED(hr)) hr = IDXGIDevice_GetAdapter(dxdev, &ad);
+    if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory2, (void **)&fac);
+    if (SUCCEEDED(hr))
+        hr = IDXGIFactory2_CreateSwapChainForHwnd(fac, (IUnknown *)s_dev, s_hwnd, &d, NULL, NULL, &s_chain);
+    if (SUCCEEDED(hr)) {
+        /* F11 / Alt+Enter are the window's (borderless), not DXGI's. */
+        IDXGIFactory2_MakeWindowAssociation(fac, s_hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+        if (!bb_rtv()) hr = E_FAIL;
+    }
+    if (fac) IDXGIFactory2_Release(fac);
+    if (ad) IDXGIAdapter_Release(ad);
+    if (dxdev) IDXGIDevice_Release(dxdev);
+    if (FAILED(hr)) {
+        fprintf(stderr, "[D3D11] swap chain failed (0x%08lX): the toolkit window presents\n",
+                (unsigned long)hr);
+        if (s_chain) { IDXGISwapChain1_Release(s_chain); s_chain = NULL; }
+        s_present_mode = 0;
+        xbox_FramebufferWindowSetExternal(0);
+        return 0;
+    }
+    fprintf(stderr, "[D3D11] presenting on the window (%ux%u back buffer, internal %ux, vsync %s)\n",
+            s_bb_w, s_bb_h, s_scale, s_vsync ? "on" : "off");
+    return 1;
+}
+
+static void present_frame(const Target *t)
+{
+    static const float black[4] = { 0, 0, 0, 1 };
+    UINT cw, ch;
+    float sx, sy, k, w, h;
+
+    client_size(&cw, &ch);
+    if (!cw || !ch) return;                     /* minimised */
+    if (cw != s_bb_w || ch != s_bb_h) {
+        ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 0, NULL, NULL);
+        s_bound_rt = NULL; s_bound_zt = NULL;
+        if (s_bb_rtv) { ID3D11RenderTargetView_Release(s_bb_rtv); s_bb_rtv = NULL; }
+        if (FAILED(IDXGISwapChain1_ResizeBuffers(s_chain, 0, cw, ch, DXGI_FORMAT_UNKNOWN, 0))
+            || !bb_rtv())
+            return;
+        s_bb_w = cw; s_bb_h = ch;
+    }
+    ID3D11DeviceContext_ClearRenderTargetView(s_ctx, s_bb_rtv, black);
+    /* 4:3, the console's output, letterboxed into the client area. */
+    sx = (float)cw / 4.0f;
+    sy = (float)ch / 3.0f;
+    k = sx < sy ? sx : sy;
+    w = 4.0f * k; h = 3.0f * k;
+    blit(t->srv, s_bb_rtv, ((float)cw - w) * 0.5f, ((float)ch - h) * 0.5f, w, h, 1);
+    IDXGISwapChain1_Present(s_chain, s_vsync, 0);
+}
+
 static void be_present_sync(void)
 {
-    static int no_rb = -1;
+    static int rb_mode = -1;            /* 0 none, 1 async, 2 sync */
     LONGLONG t0 = qpc();
-    if (no_rb < 0) no_rb = getenv("VH_NO_READBACK") != NULL;
-    if (!s_dev || s_failed || no_rb) return;
-    target_readback(s_last_drawn);
+    int own, mode;
+    Target *t = s_last_drawn;
+
+    if (!s_dev || s_failed || !t) return;
+    if (rb_mode < 0) {
+        const char *e = getenv("VH_READBACK");
+        rb_mode = getenv("VH_NO_READBACK") ? 0 : (e && !strcmp(e, "sync")) ? 2 : 1;
+    }
+    own = presenter_ready();
+    mode = rb_mode;
+    if (!own && mode == 1)
+        mode = 2;                       /* the toolkit window shows guest memory now */
+    if (mode)
+        target_readback(t, mode == 2);
+    if (own)
+        present_frame(t);
     s_t_sync += qpc() - t0;
 }
 

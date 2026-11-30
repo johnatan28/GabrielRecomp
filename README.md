@@ -74,9 +74,9 @@ When it is playable, you will need:
 | 🧪 | **3** | Library identification & calling-convention recovery — 13,354 ABI entries (1,476 `thiscall`) | ✅ Done |
 | ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
-| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — gameplay ~24 fps (CPU rasteriser: ~4) | ✅ Done |
+| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`); gameplay ~30–35 fps after executor profiling (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP), controller mapping, saves | 🟡 In progress |
-| 🎨 | **6c** | Renderer accuracy: register combiners, fog, own swap chain (no per-frame readback) | ⬜ Next |
+| 🎨 | **6c** | Renderer accuracy: register combiners, texture stages 1–3, fog | ⬜ Next |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step, RecompLauncher listing | ⬜ Pending |
 
@@ -180,7 +180,17 @@ cmake --build build --config Release --parallel
 build\Release\GabrielRecomp.exe
 ```
 
-Boot bring-up is the current milestone; this section grows with it.
+`scripts\run-dev.bat` runs it with the bring-up flags that reach gameplay. Renderer options
+(environment variables):
+
+| Variable | Effect |
+|---|---|
+| `VH_SCALE=2` | internal resolution ×2 (1–4; 1 = original 640×480) |
+| `VH_VSYNC=1` | present with vsync |
+| `VH_PRESENT=toolkit` | let the toolkit window present instead of the renderer's swap chain |
+| `VH_RENDERER=cpu` | toolkit CPU rasteriser instead of Direct3D 11 (slow, for comparison) |
+
+`-DVH_PROFILE_SYMBOLS=ON` at configure time writes a PDB for `scripts/prof.py` (sampling profiler).
 
 </details>
 
