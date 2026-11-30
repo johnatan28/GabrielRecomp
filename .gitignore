@@ -15,3 +15,6 @@ out/
 *.exe
 *.pdb
 CrashDumps/
+
+# Local pipeline logs
+logs/

@@ -101,7 +101,7 @@ Every monster Gabriel faces is a piece of the Xbox that has to be slain — reim
 ## 🔮 The Ritual (how it works)
 
 ```mermaid
-flowchart LR
+flowchart TB
     A[💿 Your Van Helsing disc<br/>VU-041] -->|extract| B[default.xbe<br/>+ data/ + media/]
     B --> C[xbe_parser<br/>headers · sections · kernel imports]
     C --> D[disasm<br/>functions · CFG · jump tables]
