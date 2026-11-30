@@ -105,3 +105,26 @@ So the guest CPU, the pushbuffer walk and vertex transform already sustain the g
 CPU rasteriser is the whole bottleneck. Next milestone: a D3D11 back end through
 `nv2a_backend_register_with_present_sync()` (clear/draw/flip + guest-memory sync for surfaces the game
 samples later, e.g. the floor reflection target), textures via `nv2a_backend_decode_texture()`.
+
+## Boot 21 — 2026-11-29: Direct3D 11 renderer
+
+`src/gpu/d3d11_backend.c`, registered by default (`VH_RENDERER=cpu` = toolkit CPU rasteriser,
+`VH_NULL_BACKEND=1` = draw nothing). Interface: `nv2a_backend_register_with_present_sync()`.
+
+- Colour surfaces → BGRA8 render targets keyed by guest address/size/pitch/bpp; depth → D24S8 per zeta
+  address. Surfaces the guest changed (sparse hash ≠ our last readback/upload) are re-uploaded on bind.
+- A texture whose address is a render target is sampled from the GPU copy (floor reflection works).
+  Other textures: `nv2a_backend_decode_texture()` + cache keyed by address/size/format + sparse hash,
+  mips via `GenerateMips`.
+- Vertices arrive in logical surface pixels (x, y), z in depth units, rhw: VS rebuilds clip space
+  with w = 1/rhw (perspective-correct UV/colour); z normalised by `SET_CLIP_MAX`.
+- Blend / depth / stencil / colour mask / alpha test mapped from NV2A (GL enum) values; culling off.
+- `present_sync`: the surface drawn last is read back into guest memory so the toolkit's window and
+  dumps show it.
+
+Result: copyright, cutscene, Notre Dame gameplay + pause menu render correctly, reflective floor
+included. **~24 fps** steady in gameplay (CPU rasteriser 3–5 fps; null back end 23–36), 50+ fps in menus.
+
+Known gaps: register combiners / stages 1–3 / fog are not in the `Nv2aBatch` interface (stage 0 ×
+diffuse only) — some models look darker than on hardware; the per-flip readback stalls the GPU
+(move presentation into the back end with its own swap chain → also enables resolution scaling).

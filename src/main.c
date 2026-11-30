@@ -525,8 +525,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
     CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
     nv2a_pb_set_sw_method_hook(vh_sw_method);
-    if (getenv("VH_NULL_BACKEND"))
+    /* Renderer: Direct3D 11 by default (src/gpu/d3d11_backend.c);
+     * VH_RENDERER=cpu keeps the toolkit's CPU rasteriser, VH_NULL_BACKEND=1
+     * draws nothing (profiling). */
+    if (getenv("VH_NULL_BACKEND")) {
         nv2a_backend_register(&vh_null_backend);
+    } else {
+        const char *r = getenv("VH_RENDERER");
+        if (!(r && !strcmp(r, "cpu"))) {
+            extern void gabriel_d3d11_backend_register(void);
+            gabriel_d3d11_backend_register();
+        }
+    }
 
     /* Step 7: Call the recompiled entry point */
     printf("\nStarting game...\n");
