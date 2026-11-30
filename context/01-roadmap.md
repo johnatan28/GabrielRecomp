@@ -4,10 +4,10 @@
 |---|---|---|
 | 0 | Prior-art search, platform choice (Xbox over PS2), toolkit evaluation | Done (2026-11-29) |
 | 1 | XBE identification: VU-041, XDK 5788, sections, entry 0x000F9F6F, 159 kernel imports | Done (2026-11-29) |
-| 2 | `tools.disasm --text-only`: ~12.4k functions in `.text` (107 s) | Done (2026-11-29) |
-| 3 | `tools.func_id` (4,642 game / 7,799 unknown / 365 xdk_caller / 12 CRT) → `tools.abi_analysis` | In progress |
-| 4 | Decide lift vs HLE for D3D, D3DX, XGRPH, DSOUND, XMV, XPP sections; `tools.recomp`; first MSVC build of `GabrielRecomp.exe` | Pending |
-| 5 | Boot bring-up: kernel bridge, D3D8 device, first frame | Pending |
+| 2 | `tools.disasm` over every code section (.text, D3D, XMV, D3DX, XGRPH, DSOUND, XPP): 13,354 functions (.text 10,216 · DSOUND 789 · XGRPH 770 · D3D 723 · D3DX 526 · XPP 250 · XMV 80), 175 s | Done (2026-11-29) |
+| 3 | `tools.func_id` (12 CRT, 2,034 XDK-section callers, 10,606 virtual methods) → `tools.abi_analysis` (13,354 entries, 1,476 thiscall) | Done (2026-11-29) |
+| 4 | Decision: **lift every XDK section** (LLE; GPU via the toolkit's NV2A pushbuffer executor, like SSX3-recomp), HLE overrides later. `tools.recomp --all --split 250`: 13,365/13,365 translated, 0 failed, 1,357,656 lines, 64 `RECOMP_UNIMPL` (cli/sti/sgdt/ljmp in XDK init; bound/outs*/ins*/das/arpl around 0x1D80xx in XGRPH = data decoded as code). First MSVC build: `GabrielRecomp.exe` (Release, 20.8 MB) | Done (2026-11-29) |
+| 5 | Boot bring-up: kernel bridge (159/159), XAPI, file I/O, D3D device + clear done; stuck in D3D pushbuffer GET wait (see `03-boot-notes.md`) | In progress |
 | 6 | Audio (DirectSound + DSP image), XMV movies, input, saves | Pending |
 | 7 | Playable start-to-finish; widescreen / high FPS / resolution options | Pending |
 | 8 | Release pipeline: build-on-player-PC `--prepare`, RecompLauncher listing | Pending |

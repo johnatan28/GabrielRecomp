@@ -47,10 +47,16 @@ Fallback: PS2 via PS2Recomp or ps2-native-recomp. PS2 serials: SLUS-20738, SLES-
 
 Pipeline results so far:
 - `tools.xbe_parser` → `game/default_analysis.json` (must be named `<stem>_analysis.json`).
-- `tools.disasm --text-only` (107 s) → ~12.4k functions in `.text`.
-- `tools.func_id` → 4,642 classified game functions, 7,799 unknown, 365 xdk_caller, 12 CRT.
-- Open decision: calls into unswept XDK sections (D3D ~138, DSOUND ~50, XPP 13, XMV 10, XGRPH 8, D3DX 4)
-  — lift with `--extra-sections` or route to runtime HLE. Then `tools.abi_analysis` (mandatory) → `tools.recomp`.
+- `tools.disasm --text-only` (107 s) → 10,353 functions; full run over all code sections (175 s) → 13,354.
+- `tools.func_id` → 12 CRT, 2,034 XDK-section callers, 10,606 virtual methods.
+- `tools.abi_analysis` → 13,354 entries (1,476 thiscall).
+- **Decision: lift every XDK section** (D3D, D3DX, XGRPH, DSOUND, XMV, XPP) instead of HLE; the GPU is then
+  driven through the toolkit's NV2A pushbuffer executor (same route as SSX3-recomp). HLE overrides can
+  replace hot XDK functions later.
+- `tools.recomp --all --split 250 --gen-dir src/recomp/gen` (90 s) → 13,365/13,365, 0 failed, 1,357,656 lines,
+  64 `RECOMP_UNIMPL` (see roadmap). Generated code is git-ignored.
+- Game project = repo root (`CMakeLists.txt`, `src/main.c`, `src/recomp_manual.c` from the toolkit template;
+  `XBOXRECOMP_DIR` defaults to `tools/xboxrecomp`). Run from the repo root: it reads `game/default.xbe`.
 
 ## Environment (Windows)
 

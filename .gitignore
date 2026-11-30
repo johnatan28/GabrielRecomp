@@ -18,3 +18,11 @@ CrashDumps/
 
 # Local pipeline logs
 logs/
+
+# Recompiler output (game-derived, never commit)
+src/recomp/gen/
+src/recomp/*.h
+
+# Runtime output (framebuffer dumps, kernel logs)
+*.bmp
+*.log

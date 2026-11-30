@@ -70,10 +70,10 @@ When it is playable, you will need:
 |:-:|---|---|:-:|
 | ✝️ | **0** | Prior-art search, platform choice (Xbox over PS2), toolkit evaluation | ✅ Done |
 | 🔍 | **1** | XBE identification — VU-041, XDK **5788**, 13 sections, entry `0x000F9F6F` | ✅ Done |
-| 🗡️ | **2** | Disassembly & function discovery — **~12.4k** functions in `.text` | ✅ Done |
-| 🧪 | **3** | Library identification & calling-convention recovery (`func_id` ✅, `abi_analysis` ⏳) | 🟡 In progress |
-| ⚒️ | **4** | Lift to C, first native build (`GabrielRecomp.exe`) | ⬜ Pending |
-| 🌕 | **5** | Boot bring-up: kernel bridge, D3D8 device, **first frame** | ⬜ Pending |
+| 🗡️ | **2** | Disassembly of every code section (`.text` + statically linked XDK) — **13,354** functions | ✅ Done |
+| 🧪 | **3** | Library identification & calling-convention recovery — 13,354 ABI entries (1,476 `thiscall`) | ✅ Done |
+| ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
+| 🌕 | **5** | Boot bring-up: kernel bridge ✅ (159/159), XAPI/file I/O ✅, D3D8 device + GPU clear ✅, **first frame** ⏳ | 🟡 In progress |
 | 🐺 | **6** | Audio (DirectSound/DSP), XMV movies, controller input, saves | ⬜ Pending |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step, RecompLauncher listing | ⬜ Pending |
@@ -88,8 +88,8 @@ Every monster Gabriel faces is a piece of the Xbox that has to be slain — reim
 
 | | Monster | Subsystem | What has to happen | Status |
 |:-:|---|---|---|:-:|
-| 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | Translate D3D8 calls, register combiners and vertex programs to D3D11 | ⬜ |
-| 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | ⬜ |
+| 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | XDK D3D is lifted as-is; its NV2A pushbuffer is executed by the toolkit | 🟡 device up, no draws yet |
+| 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | 🟡 159/159 bridged |
 | 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | ⬜ |
 | 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | ⬜ |
 | 🦇 | **The Brides** (Aleera, Marishka, Verona) | XMV movies (`XMV` section, 14 `.xmv` files) | Decode Xbox Media Video onto a texture | ⬜ |
@@ -164,12 +164,19 @@ git clone https://github.com/sp00nznet/xboxrecomp.git tools/xboxrecomp
 # put default.xbe + data/ + media/ from YOUR disc into game/
 cd tools/xboxrecomp
 py -3 -m tools.xbe_parser   ../../game/default.xbe --json ../../game/default_analysis.json
-py -3 -m tools.disasm       ../../game/default.xbe --text-only -v
+py -3 -m tools.disasm       ../../game/default.xbe -v          # every code section, ~3 min
 py -3 -m tools.func_id      ../../game/default.xbe -v
 py -3 -m tools.abi_analysis ../../game/default.xbe -v
+py -3 -m tools.recomp       ../../game/default.xbe --game-name "Van Helsing" --all --split 250 --gen-dir ../../src/recomp/gen
+cd ../..
+
+# build (Visual Studio 2022, x64) and run from the repo root
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+build\Release\GabrielRecomp.exe
 ```
 
-Lifting and the native build are the next milestones; this section grows with them.
+Boot bring-up is the current milestone; this section grows with it.
 
 </details>
 
