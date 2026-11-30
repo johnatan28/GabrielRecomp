@@ -1,0 +1,37 @@
+name: 🔍 Reverse-engineering / runtime task
+description: Track a function, XDK call, subsystem or analysis fix.
+title: "[RE]: "
+labels: ["reverse-engineering"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Analysis (disasm / func_id / ABI)
+        - Lifter / generated code
+        - Kernel
+        - Direct3D 8 / shaders
+        - DirectSound / DSP
+        - XMV video
+        - Input / XAPI / saves
+        - Game logic override
+        - Enhancement (widescreen, FPS, resolution)
+    validations:
+      required: true
+  - type: input
+    id: address
+    attributes:
+      label: Guest address(es)
+      placeholder: "0x000F9F6F"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Disassembly excerpt (your own notes, not raw dumps of data), runtime log, xemu comparison…
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: Proposed change

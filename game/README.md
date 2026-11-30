@@ -1,5 +1,5 @@
-Coloque aqui o dump do SEU disco de Van Helsing (Xbox):
-- uma ISO (redump ou xiso), ou
-- a pasta extraída com `default.xbe` + as pastas de dados.
+Put the dump of YOUR OWN Van Helsing (original Xbox, VU-041) disc here:
+- an ISO (Redump or XISO), or
+- the extracted folder: default.xbe + data/ + media/.
 
-Nada desta pasta (exceto este README) vai pro git.
+Nothing in this folder (except this README) is tracked by git.

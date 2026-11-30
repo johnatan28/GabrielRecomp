@@ -1,0 +1,61 @@
+name: 🐞 Bug report
+description: Something crashes, renders wrong, sounds wrong or doesn't work.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never attach game files** (disc images, `default.xbe`, files from `data/`) — they will be deleted.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game?
+      placeholder: "e.g. boot logos, main menu, M02 Transylvania village, after the Mr. Hyde fight"
+  - type: dropdown
+    id: dump
+    attributes:
+      label: Your copy of the game
+      options:
+        - Redump ISO (VU-041)
+        - XISO
+        - Extracted folder (default.xbe + data/ + media/)
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GabrielRecomp version or commit
+      placeholder: "v0.1.0 or a commit hash"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: "Windows 11 24H2, RTX 4070, driver 5xx.xx"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the log or drag the log file here.
+      render: text
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this isn't a duplicate.
+          required: true
+        - label: I did not attach or link any game files.
+          required: true

@@ -1,0 +1,224 @@
+<div align="center">
+
+<img src="assets/banner.svg" alt="GabrielRecomp — Van Helsing (2004), Original Xbox to native PC" width="100%">
+
+<br>
+
+[![Origin](https://img.shields.io/badge/Origin-Original%20Xbox-0f7c10?style=for-the-badge&logo=xbox&logoColor=white)](#-the-quarry)
+[![Target](https://img.shields.io/badge/Target-Windows%20x64-1a0b16?style=for-the-badge&logo=windows&logoColor=white)](#-forging-the-weapon-build)
+[![Method](https://img.shields.io/badge/Method-x86%20%E2%86%92%20C%20static%20recomp-7a1022?style=for-the-badge)](#-the-ritual-how-it-works)
+[![Toolkit](https://img.shields.io/badge/Toolkit-xboxrecomp-b8954f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sp00nznet/xboxrecomp)
+<br>
+[![Status](https://img.shields.io/badge/Status-Early%20bring--up-a3485a?style=flat-square)](#-the-hunters-log-roadmap)
+[![XDK](https://img.shields.io/badge/XDK-5788-3a0d12?style=flat-square)](#-the-quarry)
+[![Serial](https://img.shields.io/badge/Serial-VU--041-3a0d12?style=flat-square)](#-the-quarry)
+[![License](https://img.shields.io/badge/License-GPL--3.0-b8954f?style=flat-square)](./LICENSE)
+[![PRs](https://img.shields.io/badge/PRs-welcome-0f7c10?style=flat-square)](./CONTRIBUTING.md)
+
+<br>
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+<br>
+
+*"We are the Left Hand of God, Gabriel."* — and now his game runs without the console.
+
+**[How to play](#-how-to-play)** ·
+**[Roadmap](#-the-hunters-log-roadmap)** ·
+**[Bestiary](#-the-bestiary-subsystems)** ·
+**[How it works](#-the-ritual-how-it-works)** ·
+**[Build](#-forging-the-weapon-build)** ·
+**[Contribute](./CONTRIBUTING.md)**
+
+</div>
+
+---
+
+## 🩸 What is this?
+
+**GabrielRecomp** is an unofficial, fan-made **native PC port** of **Van Helsing** (Saffire / Vivendi Universal Games, 2004) for the **original Xbox**.
+
+It is a **static recompilation**: the game's own x86 code is translated **ahead of time** into C, compiled with a modern compiler, and linked against a runtime that stands in for the Xbox kernel, Direct3D 8, DirectSound and the rest of the XDK. There is no emulator and no interpreter at play time — Gabriel's crossbow fires on your CPU directly.
+
+> [!NOTE]
+> No Van Helsing recompilation existed for any platform when this project started. The Xbox version was chosen over the PS2 one on purpose: it is the better-looking release, and an x86 + D3D8 game has no VU/GS/IOP hardware to emulate.
+
+> [!CAUTION]
+> **This repository contains no game code or data**: no disc images, no `default.xbe`, no extracted assets, no generated C, no built game executables. Everything game-derived is produced **on your own PC, from your own copy**. Please don't ask for disc images.
+
+---
+
+## 🎮 How to play
+
+> [!IMPORTANT]
+> **Not playable yet.** The project is in early bring-up (see the [roadmap](#-the-hunters-log-roadmap)). There are no releases yet. Watch / star the repo to know when the first one lands.
+
+When it is playable, you will need:
+
+| | |
+|---|---|
+| 🎯 **Game** | *Van Helsing* for the **original Xbox** — the worldwide release, serial **VU-041** (Title ID `56550029`) |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO (Redump), an XISO, or an extracted folder with `default.xbe` + `data/` + `media/` |
+| 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
+| 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
+
+---
+
+## 🕯️ The Hunter's Log (roadmap)
+
+| | Phase | Milestone | Status |
+|:-:|---|---|:-:|
+| ✝️ | **0** | Prior-art search, platform choice (Xbox over PS2), toolkit evaluation | ✅ Done |
+| 🔍 | **1** | XBE identification — VU-041, XDK **5788**, 13 sections, entry `0x000F9F6F` | ✅ Done |
+| 🗡️ | **2** | Disassembly & function discovery — **~12.4k** functions in `.text` | ✅ Done |
+| 🧪 | **3** | Library identification & calling-convention recovery (`func_id` ✅, `abi_analysis` ⏳) | 🟡 In progress |
+| ⚒️ | **4** | Lift to C, first native build (`GabrielRecomp.exe`) | ⬜ Pending |
+| 🌕 | **5** | Boot bring-up: kernel bridge, D3D8 device, **first frame** | ⬜ Pending |
+| 🐺 | **6** | Audio (DirectSound/DSP), XMV movies, controller input, saves | ⬜ Pending |
+| 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |
+| 📦 | **8** | Release pipeline: build-on-player-PC setup step, RecompLauncher listing | ⬜ Pending |
+
+Detailed notes for every step live in [`context/`](./context/).
+
+---
+
+## 🦇 The Bestiary (subsystems)
+
+Every monster Gabriel faces is a piece of the Xbox that has to be slain — reimplemented natively on the PC.
+
+| | Monster | Subsystem | What has to happen | Status |
+|:-:|---|---|---|:-:|
+| 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | Translate D3D8 calls, register combiners and vertex programs to D3D11 | ⬜ |
+| 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | ⬜ |
+| 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | ⬜ |
+| 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | ⬜ |
+| 🦇 | **The Brides** (Aleera, Marishka, Verona) | XMV movies (`XMV` section, 14 `.xmv` files) | Decode Xbox Media Video onto a texture | ⬜ |
+| 🔧 | **Igor** | XAPI: controllers, saves, `XPP` peripheral code | Pads through XInput/SDL, saves under one data folder | ⬜ |
+| ⛏️ | **The Dwergi** | MSVC CRT / LIBCMT | Mostly lifted as-is; a few hand overrides | ⬜ |
+
+---
+
+## 🔮 The Ritual (how it works)
+
+```mermaid
+flowchart LR
+    A[💿 Your Van Helsing disc<br/>VU-041] -->|extract| B[default.xbe<br/>+ data/ + media/]
+    B --> C[xbe_parser<br/>headers · sections · kernel imports]
+    C --> D[disasm<br/>functions · CFG · jump tables]
+    D --> E[func_id + abi_analysis<br/>CRT · XDK · game · calling conventions]
+    E --> F[recomp<br/>x86 → C]
+    F --> G[MSVC]
+    H[xboxrecomp runtime<br/>kernel · D3D8→D3D11 · DSound · XInput] --> G
+    I[GabrielRecomp overrides<br/>game hooks & fixes] --> G
+    G --> J[🗡️ GabrielRecomp.exe]
+```
+
+**What lives where**
+
+- **This repo** — game-specific configuration, hand-written overrides, the launcher/setup program, docs. Clean-room only.
+- **[sp00nznet/xboxrecomp](https://github.com/sp00nznet/xboxrecomp)** — the title-agnostic recompiler and runtime libraries (MIT; parts derived from xemu under LGPL-2.1+).
+- **Your PC** — your dump, the generated C, and the built game. These never leave it.
+
+---
+
+## 📂 Repository layout
+
+```text
+GabrielRecomp/
+├── 📁 .github/           issue forms, PR template
+├── 🖼️ assets/            project artwork (original, no game assets)
+├── 📜 context/           project context, roadmap, RE notes, launcher readiness
+├── 💿 game/              your dump goes here (git-ignored)
+├── 🧰 tools/             toolkit checkouts (git-ignored)
+├── 🤖 AGENTS.md          rules for AI coding agents & contributors
+├── 🚀 recomplauncher.json
+├── 🤝 CONTRIBUTING.md · CODE_OF_CONDUCT.md · SECURITY.md
+└── ⚖️ LICENSE            GPL-3.0
+```
+
+---
+
+## ⚒️ Forging the weapon (build)
+
+> For developers. Players: wait for a release.
+
+<details>
+<summary><b>Prerequisites</b></summary>
+
+- Windows 10/11 x64
+- Visual Studio 2022 (MSVC, *Desktop development with C++*) and CMake
+- Python 3.10+ with `capstone` (`py -3 -m pip install capstone`)
+- Git
+- Your own dump of *Van Helsing* (Xbox, VU-041)
+
+</details>
+
+<details>
+<summary><b>Pipeline (current state)</b></summary>
+
+```bash
+git clone https://github.com/johnatan28/GabrielRecomp.git
+cd GabrielRecomp
+git clone https://github.com/sp00nznet/xboxrecomp.git tools/xboxrecomp
+
+# put default.xbe + data/ + media/ from YOUR disc into game/
+cd tools/xboxrecomp
+py -3 -m tools.xbe_parser   ../../game/default.xbe --json ../../game/default_analysis.json
+py -3 -m tools.disasm       ../../game/default.xbe --text-only -v
+py -3 -m tools.func_id      ../../game/default.xbe -v
+py -3 -m tools.abi_analysis ../../game/default.xbe -v
+```
+
+Lifting and the native build are the next milestones; this section grows with them.
+
+</details>
+
+---
+
+## 🔍 The quarry
+
+<details>
+<summary><b>Known facts about the target binary</b></summary>
+
+| Field | Value |
+|---|---|
+| Title | Van Helsing |
+| Title ID / serial | `56550029` / **VU-041** (worldwide, region mask `0x7`) |
+| Build | 2004-03-16, `c:\van\src\build\xbx\release\van.exe` |
+| XDK | **5788** (XAPILIB, D3D8, XBOXKRNL, LIBCMT, XMV, D3DX8, XGRAPHC, DSOUND) |
+| Base / entry | `0x00010000` / `0x000F9F6F` |
+| Code | `.text` 1.23 MB + statically linked XDK sections |
+| Media | XMV movies, Xbox shaders (`.psh`/`.vsh`), DSP image, `*.GRP.bin` archives |
+| Redump | [VU-041 — Van Helsing](http://redump.org/disc/19506) |
+
+</details>
+
+---
+
+## 🤝 Contributing
+
+Hunters are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) first — the clean-room rules are not optional. Good first targets: function naming evidence, runtime HLE for an XDK call, D3D8 render-state coverage, testing on your hardware.
+
+Please follow the [Code of Conduct](./CODE_OF_CONDUCT.md). Security issues: see [SECURITY.md](./SECURITY.md).
+
+---
+
+## 🙏 Credits
+
+- **[xboxrecomp](https://github.com/sp00nznet/xboxrecomp)** by sp00nznet and contributors — the static recompilation toolkit this port is built on.
+- **[xemu](https://github.com/xemu-project/xemu)** and **[Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded)** — reference for Xbox hardware and API behaviour.
+- **[Redump](http://redump.org)** — disc preservation data used to verify dumps.
+- **Saffire** — for making the game in the first place.
+
+---
+
+## ⚖️ Legal
+
+GabrielRecomp is an independent, non-commercial preservation and engineering project. It is **not affiliated with, endorsed by, or associated with** Universal Pictures, Universal Interactive, Vivendi Universal Games, Saffire, or Microsoft. *Van Helsing* and all related names and marks belong to their respective owners. Xbox is a trademark of Microsoft.
+
+The code in this repository is licensed under the **GNU General Public License v3.0** — see [LICENSE](./LICENSE).
+
+<div align="center">
+<br>
+<sub>🗡️ Made by a fan, for the fans of Transylvania's finest monster hunter.</sub>
+</div>

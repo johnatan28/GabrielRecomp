@@ -4,7 +4,6 @@ game/*
 *.iso
 *.xiso
 *.xbe
-assets/
 
 # Toolkits clonados / código gerado / builds
 tools/XboxXBERecomp/

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Questions & ideas
+    url: https://github.com/johnatan28/GabrielRecomp/discussions
+    about: Ask questions and share ideas in Discussions.
+  - name: 🚀 RecompLauncher
+    url: https://recomplauncher.com
+    about: The easiest way to install and play recomps.

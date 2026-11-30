@@ -1,0 +1,21 @@
+name: ✨ Feature request
+description: Suggest an enhancement (widescreen, frame rate, controls, quality of life…).
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter to players?
+  - type: checkboxes
+    id: default
+    attributes:
+      label: Original behaviour
+      options:
+        - label: This can be an option, with the original Xbox behaviour kept as the default.
