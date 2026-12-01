@@ -170,6 +170,22 @@ void recomp_icall_not_code_log(uint32_t va)
                     "(null or wild function pointer, at call #%llu)\n",
             va, (unsigned long long)hits[i],
             (unsigned long long)g_icall_count);
+    /* Where from: the call pushed its return address, so the first word on
+     * the guest stack is the call site + its length; the rest are callers. */
+    {
+        extern __declspec(thread) uint32_t g_esp;
+        extern ptrdiff_t g_xbox_mem_offset;
+        int k, n = 0;
+        fprintf(stderr, "[ICALL]   guest ra:");
+        for (k = 0; k < 96 && n < 10; k++) {
+            uint32_t w = *(volatile uint32_t *)((uintptr_t)(g_esp + 4u * k) + g_xbox_mem_offset);
+            if (w >= 0x00011000u && w < 0x00260000u) {
+                fprintf(stderr, " %08X", w);
+                n++;
+            }
+        }
+        fprintf(stderr, "\n");
+    }
     fflush(stderr);
 }
 

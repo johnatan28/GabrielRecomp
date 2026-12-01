@@ -116,8 +116,9 @@ static const char *k_hlsl =
 "struct VO { float4 p : SV_Position; float4 c : COLOR; float2 uv : TEXCOORD0; };\n"
 "VO vs_main(VI i) {\n"
 "  VO o; float w = (i.rhw > 0.0 && i.rhw < 1e30) ? 1.0 / i.rhw : 1.0;\n"
-"  float x = i.p.x * aa.x * inv_rt.x - 1.0;\n"
-"  float y = 1.0 - i.p.y * aa.y * inv_rt.y;\n"
+"  float2 sp = trunc(i.p.xy * 16.0) / 16.0;\n"
+"  float x = sp.x * aa.x * inv_rt.x - 1.0;\n"
+"  float y = 1.0 - sp.y * aa.y * inv_rt.y;\n"
 "  float z = saturate(i.p.z * zscale_inv);\n"
 "  o.p = float4(x * w, y * w, z * w, w); o.c = i.c; o.uv = i.uv * inv_tex; return o; }\n"
 "Texture2D t0 : register(t0); SamplerState s0 : register(s0);\n"
@@ -146,6 +147,12 @@ typedef struct {
     float    tex_scale[4][4];   /* xy: coordinate -> normalised; z: 1 cube bound; w: 1 texture bound */
 } RcConsts;
 
+/* Screen positions are snapped to 1/16 pixel (trunc), as the NV2A's
+ * rasteriser does (xemu vsh.c roundScreenCoords). XDK D3D adds 0.53125 to
+ * every screen position; snapped, that is exactly +0.5 -- a pixel centre --
+ * so a full-screen quad from x = 0 covers column 0. Unsnapped it started at
+ * 0.53, column 0 was never drawn, and the frame kept a stale 1-pixel line at
+ * its left edge (and the top row likewise). */
 static const char *k_rc_hlsl =
 "cbuffer R : register(b0) {\n"
 "  float2 inv_rt; float2 aa; float zscale_inv; float alpha_ref; uint alpha_func; uint pad0;\n"
@@ -158,7 +165,8 @@ static const char *k_rc_hlsl =
 "  float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7; float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
 "VO rc_vs(VI i) {\n"
 "  VO o; float w = (i.rhw > 0.0 && i.rhw < 1e30) ? 1.0 / i.rhw : 1.0;\n"
-"  float x = i.p.x * aa.x * inv_rt.x - 1.0, y = 1.0 - i.p.y * aa.y * inv_rt.y;\n"
+"  float2 sp = trunc(i.p.xy * 16.0) / 16.0;\n"
+"  float x = sp.x * aa.x * inv_rt.x - 1.0, y = 1.0 - sp.y * aa.y * inv_rt.y;\n"
 "  float z = saturate(i.p.z * zscale_inv);\n"
 "  o.p = float4(x * w, y * w, z * w, w); o.c0 = i.c; o.c1 = i.c1; o.fog = i.fog;\n"
 "  o.t0 = i.t0; o.t1 = i.t1; o.t2 = i.t2; o.t3 = i.t3; return o; }\n"
@@ -328,7 +336,9 @@ static const char *k_rc_hlsl =
 "    else d = i.fogv.x;\n"
 "    o.fog = fogf(d); }\n"
 "  float w = clip.w;\n"
-"  float sx = (clip.x + vpoff.x * w) * miscf.x, sy = (clip.y + vpoff.y * w) * miscf.y;\n"
+"  float2 scr = (clip.xy / (abs(w) > 1e-30 ? w : 1e-30) + vpoff.xy) * miscf.xy;\n"
+"  scr = trunc(scr * 16.0) / 16.0;\n"
+"  float sx = scr.x * w, sy = scr.y * w;\n"
 "  o.p = float4(sx * aa.x * inv_rt.x - w, w - sy * aa.y * inv_rt.y, (clip.z + vpoff.z * w) * zscale_inv, w);\n"
 "  o.cd = float2(clip.z, w - 1e-3);\n"
 "  return o; }\n";

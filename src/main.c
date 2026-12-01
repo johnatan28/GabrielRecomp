@@ -32,6 +32,7 @@
 
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -368,8 +369,117 @@ static void report_stack_overflow(PEXCEPTION_POINTERS ep)
     }
 }
 
+/* RECOMP_WATCH=<guest va, hex>: a hardware write watchpoint on four bytes of
+ * guest memory, armed on every thread of the process (a watcher thread arms
+ * new ones as they appear). Each write prints the new value, the host
+ * function that stored it (the lifted sub_XXXXXXXX, or a kernel bridge) and
+ * the guest return addresses. Van Helsing's sound library free() pointer at
+ * 0x232798 turned into 0xCCCCCCC0 three seconds into every boot. */
+static uintptr_t s_watch_host;
+static volatile LONG s_watch_hits;
+
+static void watch_arm_all(void)
+{
+    static DWORD armed[256];
+    static int narmed;
+    DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te;
+    if (snap == INVALID_HANDLE_VALUE) return;
+    te.dwSize = sizeof te;
+    if (Thread32First(snap, &te)) do {
+        int i, seen = 0;
+        HANDLE th;
+        CONTEXT c;
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+        for (i = 0; i < narmed; i++) if (armed[i] == te.th32ThreadID) { seen = 1; break; }
+        if (seen || narmed >= 256) continue;
+        th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT,
+                        FALSE, te.th32ThreadID);
+        if (!th) continue;
+        if (SuspendThread(th) != (DWORD)-1) {
+            memset(&c, 0, sizeof c);
+            c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (GetThreadContext(th, &c)) {
+                c.Dr0 = s_watch_host;
+                c.Dr7 = (c.Dr7 & ~0x000F0003ull) | 1ull | (1ull << 16) | (3ull << 18);
+                if (SetThreadContext(th, &c)) armed[narmed++] = te.th32ThreadID;
+            }
+            ResumeThread(th);
+        }
+        CloseHandle(th);
+    } while (Thread32Next(snap, &te));
+    CloseHandle(snap);
+}
+
+static DWORD WINAPI watch_thread(LPVOID p)
+{
+    (void)p;
+    for (;;) { watch_arm_all(); Sleep(15); }
+    return 0;
+}
+
+static void watch_start(void)
+{
+    const char *e = getenv("RECOMP_WATCH");
+    uint32_t va;
+    if (!e || !*e) return;
+    va = (uint32_t)strtoul(e, NULL, 16);
+    s_watch_host = (uintptr_t)g_xbox_mem_offset + va;
+    fprintf(stderr, "[WATCH] write watchpoint on guest 0x%08X (host %p)\n", va, (void *)s_watch_host);
+    watch_arm_all();
+    CloseHandle(CreateThread(NULL, 0, watch_thread, NULL, 0, NULL));
+}
+
+static void watch_report(PEXCEPTION_POINTERS ep)
+{
+    char buf[sizeof(SYMBOL_INFO) + 256];
+    SYMBOL_INFO *sym = (SYMBOL_INFO *)buf;
+    DWORD64 disp = 0;
+    LONG n = InterlockedIncrement(&s_watch_hits);
+    int i, shown = 0;
+    if (n > 200) return;
+    memset(buf, 0, sizeof buf);
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = 255;
+    fprintf(stderr, "[WATCH] #%ld tid %lu wrote %08X", n, GetCurrentThreadId(),
+            *(volatile uint32_t *)s_watch_host);
+    if (SymFromAddr(GetCurrentProcess(), (DWORD64)ep->ContextRecord->Rip, &disp, sym))
+        fprintf(stderr, " in %s+0x%llX", sym->Name, (unsigned long long)disp);
+    fprintf(stderr, " | guest ra:");
+    if (g_esp) {
+        const uint32_t *sp = (const uint32_t *)((uintptr_t)g_xbox_mem_offset + g_esp);
+        for (i = 0; i < 128 && shown < 12; i++)
+            if (sp[i] > g_xbox_code_lo && sp[i] < g_xbox_code_hi) {
+                fprintf(stderr, " %08X", sp[i]);
+                shown++;
+            }
+    }
+    fprintf(stderr, "\n");
+    {   /* the host call chain too: a bridge or memcpy has no guest frame */
+        void *fr[8];
+        USHORT k, nf = RtlCaptureStackBackTrace(1, 8, fr, NULL);
+        fprintf(stderr, "[WATCH]    host:");
+        for (k = 0; k < nf; k++) {
+            disp = 0;
+            if (SymFromAddr(GetCurrentProcess(), (DWORD64)(uintptr_t)fr[k], &disp, sym))
+                fprintf(stderr, " %s+0x%llX", sym->Name, (unsigned long long)disp);
+            else
+                fprintf(stderr, " %p", fr[k]);
+        }
+        fprintf(stderr, "\n");
+    }
+    fflush(stderr);
+}
+
 static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 {
+    if (s_watch_host && ep->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP &&
+        (ep->ContextRecord->Dr6 & 1)) {
+        watch_report(ep);
+        ep->ContextRecord->Dr6 = 0;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
         static volatile LONG once;
         if (InterlockedExchange(&once, 1) == 0)
@@ -485,6 +595,16 @@ static void vh_launch_defaults(void)
             *strrchr(dir, '\\') = 0;
         }
     }
+    /* Correctness, not bring-up, so on whatever else is set:
+     *  - contiguous memory kept off the image's physical pages, as the
+     *    console's kernel does. Otherwise the USB controller's HCCA landed at
+     *    physical 0x102000, the OHCI model resolved that to the image, read
+     *    code bytes as endpoint pointers and wrote through them into .data --
+     *    the sound library's free() pointer became 0xCCCCCCC0 at every boot;
+     *  - one guest thread running guest code at a time (the console has one
+     *    CPU; the sound thread and the game raced without it). */
+    vh_setenv_default("RECOMP_CONTIG_AVOID_IMAGE", "1");
+    vh_setenv_default("RECOMP_GUEST_LOCK", "1");
     plain = getenv("RECOMP_PB_EXEC") == NULL;
     if (!plain)
         return;
@@ -497,6 +617,7 @@ static void vh_launch_defaults(void)
         DWORD type = (h && h != INVALID_HANDLE_VALUE) ? GetFileType(h) : FILE_TYPE_UNKNOWN;
         if (type != FILE_TYPE_DISK && type != FILE_TYPE_PIPE) {
             CreateDirectoryA("logs", NULL);
+            CopyFileA("logs\\last-run.log", "logs\\prev-run.log", FALSE);
             if (freopen("logs\\last-run.log", "w", stderr))
                 setvbuf(stderr, NULL, _IONBF, 0);
         }
@@ -667,6 +788,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     printf("\nStarting game...\n");
     fflush(stdout);
 
+    watch_start();
     xbe_entry_point();
 
     printf("\nGame returned. Cleaning up...\n");

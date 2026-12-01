@@ -364,3 +364,25 @@ distance in game code `sub_00103DC0` (below 1e-4 -> -10000 mB), 68-71 the ambien
 is never started, not muted. Next: find the musicset/startmusic script path and why its stream
 start fails (stream slot / async read completion), and the bug check's caller.
 The edge line did not reproduce in captures (1x, 2x, window resized to 16:9 / 5:4: clean edges).
+
+### Second playthrough: the crash after Hyde, the edge line — 2026-11-30
+
+- **Memory corruption by the USB model (fixed).** Contiguous memory was handed out from physical
+  0x1000 up, overlapping the image's addresses; the HCCA got physical 0x102000, `ohci.c`'s
+  `bus_resolve` sends image-range addresses to the image, so the controller read .text bytes as
+  endpoint pointers and wrote through them into .data. First casualty: the sound library's free()
+  pointer `[0x232798]` -> 0xCCCCCCC0 three seconds into every boot (the `[ICALL] 0xCCCCCCC0` line
+  every log had). Found with the new hardware write watchpoint `RECOMP_WATCH=<va>`. Fix:
+  `RECOMP_CONTIG_AVOID_IMAGE=1` (blocks above the image, as the console's kernel keeps them), now
+  a default of the exe and run-dev.bat. The user's two crashes after Hyde (wild pointers in
+  `sub_000FE1E3`, `sub_00095C00`, wild ICALL targets 2 / 0xA / heap pointers, bug check 0x0A) are
+  consistent with this corruption; not re-verified past Hyde yet.
+- **Guest CPU lock on by default** (`RECOMP_GUEST_LOCK=1`): three guest threads (main, a worker,
+  the sound thread at 0xF32C0) ran on separate host cores. Same fps in Notre Dame (~60).
+- **Edge line (fixed):** screen positions are now snapped to 1/16 px like the NV2A (xemu
+  `roundScreenCoords`); XDK's +0.53125 offset left column 0 / row 0 never drawn, so the frame kept a
+  stale 1-px line at its left edge.
+- Music: in mission 1 the music voice (stereo ADPCM ring, v74, refilled from `xmu0_6.xib` in 108 KB
+  reads) starts and plays (`RECOMP_APU_VOICE_LOG=1` traces voice on/off/pause with the guest caller;
+  `RECOMP_FILE_TRACE=<substr>` traces opens/reads/closes of matching files).
+- `logs\\prev-run.log` keeps the run before the last.
