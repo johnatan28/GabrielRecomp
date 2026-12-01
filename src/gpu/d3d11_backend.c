@@ -846,8 +846,10 @@ static Target *target_get(const Nv2aSurface *s)
         t->pitch = s->pitch; t->bpp = s->bytes_per_pixel;
         t->gen = ++s_target_gen;
         target_upload(t);
-    } else if (sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
-        target_upload(t);               /* the guest wrote it behind our back */
+    } else if (t != s_bound_rt && sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
+        /* the guest wrote it behind our back -- checked when the target is
+         * (re)bound, not on every draw into the target already bound */
+        target_upload(t);
     }
     t->last_use = ++s_clock;
     return t;
@@ -919,6 +921,7 @@ typedef struct {
     ID3D11ShaderResourceView *srv;
     unsigned last_use;
     UINT mips;
+    unsigned epoch;          /* s_tex_epoch when the hash was last checked */
 } TexEntry;
 
 #define MAX_TEX 512
@@ -933,11 +936,27 @@ static uint32_t tex_bytes_estimate(const Nv2aTexture *t)
     return t->width * t->height * 4 > 0x400000u ? 0x400000u : t->width * t->height;
 }
 
+/* Texture lookups happen per stage per draw (thousands a frame): a
+ * direct-mapped index in front of the LRU table, and the content hash checked
+ * once per frame per texture (s_tex_epoch moves on at every flip). A title
+ * rewriting a texture between two draws of the same frame shows the old
+ * contents for that frame. */
+static unsigned s_tex_epoch = 1;
+static TexEntry *s_tex_index[1024];
+
+static int tex_key_match(const TexEntry *c, const Nv2aTexture *t)
+{
+    return c->tex && c->offset == t->offset && c->w == t->width && c->h == t->height
+        && c->pitch == t->pitch && c->color == t->color && c->palette == t->palette
+        && c->cube == (t->cube && t->face_stride ? 1u : 0u);
+}
+
 static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
 {
     TexEntry *e = NULL, *lru = &s_tex[0];
     uint64_t h;
     int i;
+    unsigned slot = ((t->offset >> 7) ^ (t->offset >> 17) ^ t->color) & 1023u;
     Target *rt = target_find(t->offset);
 
     if (rt) {                                    /* render-to-texture */
@@ -946,21 +965,40 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
     }
     if (!t->width || !t->height || t->width > 4096 || t->height > 4096)
         return NULL;
+    {
+        TexEntry *c = s_tex_index[slot];
+        if (c && tex_key_match(c, t) && c->epoch == s_tex_epoch) {
+            c->last_use = ++s_clock;
+            return c->srv;
+        }
+    }
     h = sparse_hash(t->offset, tex_bytes_estimate(t));
     if (t->palette)
         h ^= sparse_hash(t->palette, 1024) * 31u;
-    for (i = 0; i < MAX_TEX; i++) {
-        TexEntry *c = &s_tex[i];
-        if (c->tex && c->offset == t->offset && c->w == t->width && c->h == t->height
-            && c->pitch == t->pitch && c->color == t->color && c->palette == t->palette
-            && c->cube == (t->cube && t->face_stride ? 1u : 0u)) { e = c; break; }
-        if (!c->tex) lru = c;
-        else if (lru->tex && c->last_use < lru->last_use) lru = c;
-    }
+    if (s_tex_index[slot] && tex_key_match(s_tex_index[slot], t))
+        e = s_tex_index[slot];
+    else
+        for (i = 0; i < MAX_TEX; i++) {
+            TexEntry *c = &s_tex[i];
+            if (tex_key_match(c, t)) { e = c; break; }
+            if (!c->tex) lru = c;
+            else if (lru->tex && c->last_use < lru->last_use) lru = c;
+        }
     if (e && e->hash == h) {
         e->last_use = ++s_clock;
+        e->epoch = s_tex_epoch;
+        s_tex_index[slot] = e;
         return e->srv;
     }
+    if (!e) {
+        /* the fast path may have skipped the LRU scan */
+        for (i = 0; i < MAX_TEX; i++) {
+            TexEntry *c = &s_tex[i];
+            if (!c->tex) { lru = c; break; }
+            if (lru->tex && c->last_use < lru->last_use) lru = c;
+        }
+    }
+    s_tex_index[slot] = NULL;
     {
         /* DXT1/3/5 are BC1/2/3 block for block: upload the title's own blocks
          * and mip chain instead of decoding every texel on the CPU (most of
@@ -1021,6 +1059,8 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
             }
             e->hash = h;
             e->last_use = ++s_clock;
+            e->epoch = s_tex_epoch;
+            s_tex_index[slot] = e;
             return e->srv;
         }
     }
@@ -1076,6 +1116,8 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
         ID3D11DeviceContext_GenerateMips(s_ctx, e->srv);
         e->hash = h;
         e->last_use = ++s_clock;
+        e->epoch = s_tex_epoch;
+        s_tex_index[slot] = e;
         return e->srv;
     }
 }
@@ -1670,6 +1712,7 @@ static void be_flip(void)
     static DWORD t0;
     DWORD now = GetTickCount();
     s_stat_flips++;
+    s_tex_epoch++;
     if (!t0) t0 = now;
     if (now - t0 >= 10000) {
         LARGE_INTEGER f;

@@ -325,3 +325,22 @@ the game's own mips (`VH_NO_BC=1` decodes as before). Gameplay: 0 texture re-upl
 5.4 -> 2.2 ms/frame; 30 fps (the game's cap) at VH_SCALE 1, 2 and 3; logos/intro ~56 fps.
 Changing every frame now: only the 512x512 format-0x24 (YUV 4:2:2) movie textures, as expected.
 `VH_TEX_LOG=n` logs the first n texture re-uploads.
+
+## 30 -> 60: what the vsync was hiding — 2026-11-30
+
+The "30 fps cap" was not the game's: during random play (`RECOMP_PAD_LIVE` monkey test, 4 min, no
+crash) other views ran 52–58 fps. The start view's frame was just over 16.7 ms, so the paced 60 Hz
+vblank (D3D's flip stall) quantised it to 30. `RECOMP_VBLANK_HZ=240` (toolkit, benchmark only: game
+timing that counts vblanks runs fast) shows the real throughput: 62–74 fps uncapped before, 70–95
+after these executor/back-end trims:
+- back end: render-target guest hash only when a target is (re)bound, not per draw; texture lookups
+  through a direct-mapped index, content hash once per texture per frame (epoch bumped at flip);
+- executor: per-batch attribute readers (bounds check once per batch, inline decode, D3DCOLOR passed
+  through as its word, absent attributes as constants); the `[GPU] draw #` line every 200 draws
+  (~125 unbuffered stderr writes/s) only with RECOMP_PB_EXEC_VERBOSE; the pushbuffer method
+  inventory counts every word only with RECOMP_PB_INVENTORY/RECOMP_PB_SCAN;
+- fb_present: no 640x480 copy per flip for the toolkit window while an external presenter owns it
+  (unless RECOMP_FB_DUMP).
+Result: start view 30 -> ~58 fps at 1x and 2x. `sub_00152D20` (D3D KickOff: sets PFB 0x100410
+bit 16 and spins until it clears) is where the guest waits; the executor acks it every 256 words,
+and not while a flip is held — that wait is the vsync pacing itself.

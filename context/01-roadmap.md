@@ -11,7 +11,8 @@
 | 5b | Direct3D 11 back end (`src/gpu/d3d11_backend.c`): gameplay ~24 fps, reflections OK | Done (2026-11-29) |
 | 5c | Executor profiling + fixes (vertex cache, hot getenv): gameplay ~25 -> ~35 fps; `scripts/prof.py` sampling profiler | Done (2026-11-30) |
 | 5d | Own swap chain on the toolkit window, async readback, `VH_SCALE` internal resolution (2× = 1280×960, no fps cost) | Done (2026-11-30) |
-| 5e | Fixed-function vertex stage (skinning, lighting, texgen, fog) as a D3D11 vertex shader; DXT as native BC with the game's mips; texture-hash fix: gameplay 15 -> 30 fps (the game's cap) at 1×–3× | Done (2026-11-30) |
+| 5e | Fixed-function vertex stage (skinning, lighting, texgen, fog) as a D3D11 vertex shader; DXT as native BC with the game's mips; texture-hash fix: gameplay 15 -> 30 fps | Done (2026-11-30) |
+| 5f | Per-frame texture hash + direct-mapped lookup, batch attribute readers, executor log/copy trims: start view 30 -> ~58 fps (60 Hz vsync), uncapped ~70–95 (`RECOMP_VBLANK_HZ`) | Done (2026-11-30) |
 | 5e | Register combiners on the GPU (4 stages, cube maps, P8), fixed-function fog + specular; boot-time USB stack overflow fixed (60/60 clean boots) | Done (2026-11-30) |
 | 5f | Renderer: lit specular, FFP texgen/texture matrices, bump-env/dot-product stage modes; audio next | Next |
 | 6 | Audio (DirectSound + DSP image), XMV movies, input, saves | Pending |
