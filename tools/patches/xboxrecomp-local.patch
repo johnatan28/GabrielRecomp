@@ -278,7 +278,7 @@ index b6e73e0..54145d4 100644
              fprintf(stderr, "  [READ] from=0x%08X ev=%08X apc=%08X @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                      g_xbox_kernel_caller, STACK_ARG(1), STACK_ARG(2),
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
-index 87788ed..4903cab 100644
+index 87788ed..5babb9a 100644
 --- a/src/kernel/nv2a_backend.h
 +++ b/src/kernel/nv2a_backend.h
 @@ -28,6 +28,7 @@
@@ -304,7 +304,7 @@ index 87788ed..4903cab 100644
  } Nv2aTexture;
  
  typedef struct {
-@@ -82,11 +91,92 @@ typedef struct {
+@@ -82,11 +91,112 @@ typedef struct {
      uint32_t stencil_write_mask, stencil_fail, stencil_zfail, stencil_zpass;
  } Nv2aRenderState;
  
@@ -372,6 +372,24 @@ index 87788ed..4903cab 100644
 +    const Nv2aFfpConstants *k;
 +} Nv2aFfpBatch;
 +
++/* Vertex-program batches handed over untransformed, for a back end that runs
++ * the title's vertex program itself (nv2a_backend_enable_vsh). The program is
++ * named by `hash` (nv2a_vsh_program_hash) and was given to the back end as
++ * HLSL by its prepare hook. One entry per distinct vertex: the inputs the
++ * program reads, float4 each in input order (`nused` of them), as the
++ * executor fetches them (an input with no array reads its current value). */
++typedef struct {
++    const float     *inputs;        /* nvertices * nused * 4 floats */
++    uint32_t         nused;
++    uint32_t         nvertices;
++    const uint32_t  *indices;       /* triangle list into the vertices */
++    uint32_t         nindices;
++    uint64_t         hash;
++    const float    (*c)[4];         /* the 192 constants */
++    float            misc[4];       /* aa x, aa y, fog param x, fog param y */
++    uint32_t         ctl[4];        /* fog enable, fog mode, 0, 0 */
++} Nv2aVshBatch;
++
  typedef struct {
      const Nv2aVertex  *vertices;    /* triangle list: count is a multiple of 3 */
      uint32_t           count;
@@ -394,10 +412,12 @@ index 87788ed..4903cab 100644
 +     * sent to a back end that asked for it with nv2a_backend_enable_ffp(),
 +     * and only with the combiner interface present. */
 +    const Nv2aFfpBatch *ffp;
++    /* Non-NULL: an untransformed vertex-program batch, like ffp. */
++    const Nv2aVshBatch *vsh;
  } Nv2aBatch;
  
  typedef struct {
-@@ -112,6 +202,10 @@ void nv2a_backend_register(const Nv2aBackend *backend);
+@@ -112,6 +222,17 @@ void nv2a_backend_register(const Nv2aBackend *backend);
  void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
                                               void (*present_sync)(void));
  
@@ -405,10 +425,17 @@ index 87788ed..4903cab 100644
 + * 1 after registering. RECOMP_FFP_CPU=1 keeps the executor's CPU path. */
 +void nv2a_backend_enable_ffp(int on);
 +
++/* Vertex programs on the back end. prepare(hash, nused, src): src NULL asks
++ * whether the program is ready -- 1 ready, 0 being built, -1 never seen
++ * (call again with its source), -2 failed; with src, start building it.
++ * Until a program is ready its batches run on the CPU as before.
++ * RECOMP_VSH_CPU=1 keeps every program on the CPU. NULL turns it off. */
++void nv2a_backend_enable_vsh(int (*prepare)(uint64_t hash, uint32_t nused, const char *src));
++
  /* Decode a whole texture to 0xAARRGGBB, row-major, width*height entries.
   * Handles every format the executor can sample (swizzled, linear, DXT).
   * Returns 0 if the format is not supported. */
-@@ -127,4 +221,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+@@ -127,4 +248,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
   * the semaphore context DMA object through RAMIN. */
  void nv2a_pb_set_semaphore_target(uint32_t guest_va);
  
@@ -422,9 +449,18 @@ index 87788ed..4903cab 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..bc2771e 100644
+index 57e8f8e..d0e3c1d 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
+@@ -364,7 +364,7 @@ static struct {
+      * sent one. The viewport offset is the constant-file entry c[59]. */
+     float    composite[16];
+     int      composite_set;
+-    uint32_t batches_ffp;
++    uint32_t batches_ffp, batches_vsh_gpu;
+ } s_gpu;
+ 
+ /* The last value written to every Kelvin method, as the GPU's register file
 @@ -383,6 +383,10 @@ static float reg_f(uint32_t method)
  static uint32_t s_sem_va;
  void nv2a_pb_set_semaphore_target(uint32_t guest_va) { s_sem_va = guest_va; }
@@ -436,11 +472,17 @@ index 57e8f8e..bc2771e 100644
  /* Unhandled methods, ranked. The interesting output is not that something was
   * skipped but which things dominate, because that is the order to implement
   * them in. */
-@@ -797,6 +801,13 @@ static int backend_draws(void)
+@@ -797,6 +801,19 @@ static int backend_draws(void)
      return s_backend && s_backend->draw;
  }
  
 +static int s_backend_ffp;
++static int (*s_backend_vsh)(uint64_t hash, uint32_t nused, const char *src);
++
++void nv2a_backend_enable_vsh(int (*prepare)(uint64_t, uint32_t, const char *))
++{
++    s_backend_vsh = prepare;
++}
 +
 +void nv2a_backend_enable_ffp(int on)
 +{
@@ -450,7 +492,7 @@ index 57e8f8e..bc2771e 100644
  static void current_surface(Nv2aSurface *out)
  {
      out->color_va        = dma_resolve(s_gpu.color_offset);
-@@ -856,7 +867,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
+@@ -856,7 +873,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
      s_gpu.texs[0].color  = tex->color;
      s_gpu.texs[0].addr_u = 3;
      s_gpu.texs[0].addr_v = 3;
@@ -459,7 +501,7 @@ index 57e8f8e..bc2771e 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1909,10 +1920,11 @@ static int batch_is_ffp(void)
+@@ -1909,10 +1926,11 @@ static int batch_is_ffp(void)
   *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
   * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
   *
@@ -474,7 +516,7 @@ index 57e8f8e..bc2771e 100644
  #define NV_LIGHTS 8
  
  /* RECOMP_STRIP_ALT_WINDING, off by default: emit every odd triangle of a
-@@ -1931,8 +1943,15 @@ static int strip_alt_winding(void)
+@@ -1931,8 +1949,15 @@ static int strip_alt_winding(void)
      return on;
  }
  
@@ -492,7 +534,7 @@ index 57e8f8e..bc2771e 100644
  static int ffp_flip_normals(void)
  {
      static int on = -1;
-@@ -1942,99 +1961,338 @@ static int ffp_flip_normals(void)
+@@ -1942,99 +1967,338 @@ static int ffp_flip_normals(void)
      return on;
  }
  
@@ -895,7 +937,7 @@ index 57e8f8e..bc2771e 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2049,14 +2307,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2313,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
      out->pos[2] = clip[2] / w + off[2];
      out->pos[3] = w;
  
@@ -985,7 +1027,7 @@ index 57e8f8e..bc2771e 100644
      return 1;
  }
  
-@@ -2162,6 +2491,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2497,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -999,7 +1041,7 @@ index 57e8f8e..bc2771e 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2524,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2530,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -1044,7 +1086,7 @@ index 57e8f8e..bc2771e 100644
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2570,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2576,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -1096,7 +1138,7 @@ index 57e8f8e..bc2771e 100644
      note_drawn();
  }
  
-@@ -3335,15 +3718,384 @@ static void xf_set_viewport(void)
+@@ -3335,15 +3724,542 @@ static void xf_set_viewport(void)
      s_xf_o[2] = of[2];
  }
  
@@ -1435,6 +1477,162 @@ index 57e8f8e..bc2771e 100644
 +    note_drawn();
 +}
 +
++/* Vertex-program batches for a back end that runs the program itself
++ * (nv2a_backend_enable_vsh): the program as HLSL once (nv2a_vsh_interp.c),
++ * then per batch each distinct vertex's inputs, a triangle-list index buffer
++ * and the constants. No interpretation, clipping or triangle setup here --
++ * in a vertex-program scene (Van Helsing's village) the interpreter alone was
++ * a third of the executor's time. A program the back end has not built yet,
++ * or cannot (one that writes c[]), runs on the CPU as before. */
++static float *s_vshin;
++
++static int vsh_gpu_wanted(void)
++{
++    static int cpu = -1, no_rc = -1;
++    if (cpu < 0) cpu = getenv("RECOMP_VSH_CPU") != NULL;
++    if (no_rc < 0) no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
++    return s_backend_vsh && !cpu && !no_rc && backend_draws() && s_gpu.rc_seen
++        && batch_uses_program();
++}
++
++static int vsh_gpu_batch(void)
++{
++    static uint32_t *stamp, *slot, *map, gen;
++    uint32_t i, n = s_gpu.idx_count, nv = 0, ni = 0, used = 0, nused = 0, a;
++    uint32_t ins[NV2A_VSH_INPUTS];
++    AttrReader R[NV2A_VSH_INPUTS];
++    uint64_t hash;
++    int ready;
++    Nv2aVshBatch vb;
++    Nv2aSurface surf;
++    Nv2aRenderState rs;
++    Nv2aTexture stex[4];
++    Nv2aBatch batch;
++    int st;
++
++    hash = nv2a_vsh_program_hash(&used);
++    if (!hash)
++        return 0;
++    for (a = 0; a < NV2A_VSH_INPUTS; a++)
++        if (used >> a & 1) ins[nused++] = a;
++    ready = s_backend_vsh(hash, nused, NULL);
++    if (ready == -1) {
++        const char *src = nv2a_vsh_program_hlsl();
++        ready = s_backend_vsh(hash, nused, src ? src : "");
++    }
++    if (ready != 1)
++        return 0;
++    if (!s_vshin) {
++        s_vshin = (float *)malloc((size_t)NV_MAX_INDICES * NV2A_VSH_INPUTS * 4 * sizeof(float));
++        if (!s_ffpi) s_ffpi = (uint32_t *)malloc(NV_MAX_INDICES * 3 * sizeof *s_ffpi);
++        stamp = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *stamp);
++        slot = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *slot);
++        map = (uint32_t *)calloc(NV_MAX_INDICES, sizeof *map);
++        if (!s_vshin || !s_ffpi || !stamp || !slot || !map) {
++            free(s_vshin); s_vshin = NULL;
++            return 0;
++        }
++    }
++    if (++gen == 0) {
++        memset(stamp, 0, NV_MAX_INDICES * sizeof *stamp);
++        gen = 1;
++    }
++    {
++        uint32_t mx = 0;
++        for (i = 0; i < n; i++)
++            if (s_gpu.idx[i] > mx) mx = s_gpu.idx[i];
++        for (i = 0; i < nused; i++)
++            reader_init(&R[i], &s_gpu.attr[ins[i]], mx);
++    }
++    for (i = 0; i < n; i++) {
++        uint32_t ix = s_gpu.idx[i], k;
++        float *o;
++        if (ix < NV_MAX_INDICES && stamp[ix] == gen) {
++            map[i] = slot[ix];
++            continue;
++        }
++        o = s_vshin + (size_t)nv * nused * 4;
++        for (k = 0; k < nused; k++) {
++            a = ins[k];
++            if (!s_gpu.attr[a].size && a < NV_VERTEX_ATTRS)
++                memcpy(o + 4 * k, s_gpu.imm_attr[a], 16);
++            else if (!reader_get(&R[k], ix, o + 4 * k)) {
++                o[4 * k] = o[4 * k + 1] = o[4 * k + 2] = 0.0f;
++                o[4 * k + 3] = 1.0f;
++            }
++        }
++        if (ix < NV_MAX_INDICES) {
++            stamp[ix] = gen;
++            slot[ix] = nv;
++        }
++        map[i] = nv++;
++    }
++#define VSH_TRI(a, b, c) do { s_ffpi[ni++] = map[a]; s_ffpi[ni++] = map[b]; s_ffpi[ni++] = map[c]; } while (0)
++    switch (s_gpu.prim) {
++    case NV_PRIM_TRIANGLES:
++        for (i = 0; i + 2 < n; i += 3) VSH_TRI(i, i + 1, i + 2);
++        break;
++    case NV_PRIM_TRIANGLE_STRIP:
++        for (i = 0; i + 2 < n; i++) {
++            if ((i & 1) && strip_alt_winding()) VSH_TRI(i + 1, i, i + 2);
++            else VSH_TRI(i, i + 1, i + 2);
++        }
++        break;
++    case NV_PRIM_TRIANGLE_FAN:
++    case NV_PRIM_POLYGON:
++        for (i = 1; i + 1 < n; i++) VSH_TRI(0, i, i + 1);
++        break;
++    case NV_PRIM_QUADS:
++        for (i = 0; i + 3 < n; i += 4) { VSH_TRI(i, i + 1, i + 2); VSH_TRI(i, i + 2, i + 3); }
++        break;
++    case NV_PRIM_QUAD_STRIP:
++        for (i = 0; i + 3 < n; i += 2) { VSH_TRI(i, i + 1, i + 3); VSH_TRI(i, i + 3, i + 2); }
++        break;
++    default:
++        return 0;                                   /* points, lines: the CPU path */
++    }
++#undef VSH_TRI
++    s_gpu.batches_program++;
++    s_gpu.verts_program += n;
++    s_gpu.batches_vsh_gpu++;
++    if (s_gpu.texs[0].valid)
++        note_texture_use();
++    if (!ni)
++        return 1;
++    memset(&vb, 0, sizeof vb);
++    vb.inputs = s_vshin;
++    vb.nused = nused;
++    vb.nvertices = nv;
++    vb.indices = s_ffpi;
++    vb.nindices = ni;
++    vb.hash = hash;
++    vb.c = nv2a_vsh_constants();
++    vb.misc[0] = s_gpu.aa_sx;
++    vb.misc[1] = s_gpu.aa_sy;
++    vb.misc[2] = s_gpu.fog_param[0];
++    vb.misc[3] = s_gpu.fog_param[1];
++    vb.ctl[0] = s_gpu.fog_enable ? 1u : 0u;
++    vb.ctl[1] = s_gpu.fog_mode;
++    current_surface(&surf);
++    current_render_state(&rs);
++    memset(&batch, 0, sizeof batch);
++    batch.count = ni;
++    batch.state = &rs;
++    batch.vsh = &vb;
++    batch.combiner = &s_gpu.rc;
++    batch.fog_color = s_gpu.fog_color;
++    batch.clip_plane_mode = s_gpu.clip_plane_mode;
++    for (st = 0; st < 4; st++)
++        if (s_gpu.texs[st].valid) {
++            backend_tex_desc(&s_gpu.texs[st], &stex[st]);
++            batch.stages[st] = &stex[st];
++        }
++    s_backend->draw(&surf, &batch);
++    s_gpu.tris_drawn += ni / 3;
++    note_drawn();
++    return 1;
++}
++
  static void raster_batch_program(void)
  {
      uint32_t i, n = s_gpu.idx_count;
@@ -1443,6 +1641,8 @@ index 57e8f8e..bc2771e 100644
 +        ffp_gpu_batch();
 +        return;
 +    }
++    if (vsh_gpu_wanted() && vsh_gpu_batch())
++        return;
 +
      if (!s_xf && !(s_xf = (Nv2aVshOutput *)calloc(NV_MAX_INDICES, sizeof *s_xf)))
          return;
@@ -1484,7 +1684,7 @@ index 57e8f8e..bc2771e 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +4359,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +4523,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -1501,7 +1701,7 @@ index 57e8f8e..bc2771e 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3629,8 +4391,15 @@ static void draw_primitive(void)
+@@ -3629,8 +4555,15 @@ static void draw_primitive(void)
      if (!s_gpu.prim || !s_gpu.idx_count)
          return;
      s_gpu.draws++;
@@ -1519,7 +1719,7 @@ index 57e8f8e..bc2771e 100644
      s_gpu.verts += s_gpu.idx_count;
  
      /* How many batches carry coordinates at all, and what range they span.
-@@ -3667,6 +4436,19 @@ static void draw_primitive(void)
+@@ -3667,6 +4600,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -1539,7 +1739,7 @@ index 57e8f8e..bc2771e 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +4483,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4647,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -1553,7 +1753,7 @@ index 57e8f8e..bc2771e 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +5256,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +5420,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -1566,6 +1766,15 @@ index 57e8f8e..bc2771e 100644
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
                  note_unhandled(method, param);   /* as before the hold */
+@@ -4930,6 +5885,8 @@ void nv2a_pb_exec_report(void)
+     fprintf(stderr, "[GPU] vertex programs: %u batches, %u vertices;"
+                     " %u triangles dropped behind the eye\n",
+             s_gpu.batches_program, s_gpu.verts_program, s_gpu.tris_behind);
++    if (s_gpu.batches_vsh_gpu)
++        fprintf(stderr, "[GPU]   of those on the back end's GPU: %u\n", s_gpu.batches_vsh_gpu);
+     if (s_gpu.batches_ffp)
+         fprintf(stderr, "[GPU] fixed-function transform: %u batches\n",
+                 s_gpu.batches_ffp);
 diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
 index 5fab4c3..af1fbbe 100644
 --- a/src/kernel/nv2a_pb_scan.c
@@ -1585,6 +1794,228 @@ index 5fab4c3..af1fbbe 100644
  
      if (*slot) {
          s_seen[*slot - 1].count++;
+diff --git a/src/kernel/nv2a_vsh_interp.c b/src/kernel/nv2a_vsh_interp.c
+index c7fd25d..4dd776c 100644
+--- a/src/kernel/nv2a_vsh_interp.c
++++ b/src/kernel/nv2a_vsh_interp.c
+@@ -585,6 +585,200 @@ static int vsh_run_decoded(const float in[NV2A_VSH_INPUTS][4], Nv2aVshOutput *ou
+     return 0;
+ }
+ 
++
++/* ---- the program as HLSL, for a back end that runs it on the GPU --------- *
++ *
++ * The decoded program again, written out as one HLSL function with the same
++ * read, write and output rules and the same arithmetic as vsh_run_decoded
++ * (and vsh_finish / transform_vertex's fix-ups after it). A back end compiles
++ * it once per program; nv2a_pb_exec.c hands it the batch's inputs, the 192
++ * constants and the few pieces of state the tail needs. The text uses names
++ * the back end's shader source defines: VOF (its vertex output), aa / inv_rt
++ * / zscale_inv (its per-draw constants). Inputs: one float4 per input the
++ * program reads, in order of input number, semantic ATTR0..ATTRn-1.
++ *
++ * A program that writes c[] (CXT_WRITE) is not translated: its writes feed
++ * the next vertex, which a GPU cannot do. */
++static char     s_hlsl[96 * 1024];
++static uint32_t s_hlsl_rev = 0xFFFFFFFFu, s_hlsl_cxt;
++static uint64_t s_hlsl_hash;
++static uint32_t s_hlsl_used;
++static int      s_hlsl_ok;
++
++static int hl_src(char *b, size_t n, const DecSrc *d)
++{
++    static const char sw[] = "xyzw";
++    char base[48];
++    if (d->mux == DEC_TEMP) {
++        if (d->idx == 12) snprintf(base, sizeof base, "oPos");
++        else snprintf(base, sizeof base, "r%u", d->idx);
++    } else if (d->mux == DEC_INPUT) {
++        snprintf(base, sizeof base, "i.v%u", d->idx);
++    } else if (d->rel) {
++        snprintf(base, sizeof base, "cr(%u + a0)", d->c);
++    } else {
++        snprintf(base, sizeof base, "c[%u]", d->c < NV2A_VSH_CONSTANTS ? d->c : 0);
++    }
++    return snprintf(b, n, "%s%s.%c%c%c%c", d->neg ? "-" : "", base,
++                    sw[d->sw[0]], sw[d->sw[1]], sw[d->sw[2]], sw[d->sw[3]]);
++}
++
++static size_t hl_mask(char *b, size_t n, const char *dst, const char *src, uint32_t mask)
++{
++    char m[5];
++    int k = 0;
++    if (mask & 8) m[k++] = 'x';
++    if (mask & 4) m[k++] = 'y';
++    if (mask & 2) m[k++] = 'z';
++    if (mask & 1) m[k++] = 'w';
++    m[k] = 0;
++    if (!k) return 0;
++    return (size_t)snprintf(b, n, "  %s.%s = %s.%s;\n", dst, m, src, m);
++}
++
++#define HL(...) do { size_t _r = (size_t)snprintf(s_hlsl + pos, sizeof s_hlsl - pos, __VA_ARGS__); \
++                     if (_r >= sizeof s_hlsl - pos) return 0; pos += _r; } while (0)
++
++static int hl_generate(void)
++{
++    size_t pos = 0;
++    uint32_t i, used = 0, k, j;
++    char a[64], bb[64], c[64], line[160], dst[16];
++
++    for (i = 0; i < s_dec_count; i++) {
++        const DecIns *d = &s_dec[i];
++        if (d->omask && !d->to_o)
++            return 0;                               /* writes c[] */
++        for (k = 0; k < 3; k++)
++            if ((d->reads >> k) & 1 && d->src[k].mux == DEC_INPUT)
++                used |= 1u << d->src[k].idx;
++    }
++    if (!s_dec_count || !s_dec[s_dec_count - 1].final)
++        return 0;
++    s_hlsl_used = used;
++    HL("struct PI {");
++    for (k = 0, j = 0; k < NV2A_VSH_INPUTS; k++)
++        if (used >> k & 1) HL(" float4 v%u : ATTR%u;", k, j++);
++    if (!used) HL(" uint vid : SV_VertexID;");
++    HL(" };\n");
++    HL("VOF vp_main(PI i) {\n"
++       "  float4 r0 = 0, r1 = 0, r2 = 0, r3 = 0, r4 = 0, r5 = 0, r6 = 0, r7 = 0, r8 = 0, r9 = 0, r10 = 0, r11 = 0;\n"
++       "  float4 oPos = 0, o1 = 0, o2 = 0, o3 = float4(0,0,0,1), o4 = float4(0,0,0,1), o5 = 0, o6 = 0, o7 = 0, o8 = 0;\n"
++       "  float4 o9 = float4(0,0,0,1), o10 = float4(0,0,0,1), o11 = float4(0,0,0,1), o12 = float4(0,0,0,1);\n"
++       "  int a0 = 0; float4 A, B, C, M, I;\n");
++    for (i = 0; i < s_dec_count; i++) {
++        const DecIns *d = &s_dec[i];
++        strcpy(a, "0"); strcpy(bb, "0"); strcpy(c, "0");
++        if (d->reads & 1) hl_src(a, sizeof a, &d->src[0]);
++        if (d->reads & 2) hl_src(bb, sizeof bb, &d->src[1]);
++        if (d->reads & 4) hl_src(c, sizeof c, &d->src[2]);
++        HL("  A = %s; B = %s; C = %s;\n", a, bb, c);
++        switch (d->mac) {
++        case 1: HL("  M = A;\n"); break;
++        case 2: HL("  M = A * B;\n"); break;
++        case 3: HL("  M = A + C;\n"); break;
++        case 4: HL("  M = A * B + C;\n"); break;
++        case 5: HL("  M = dot(A.xyz, B.xyz).xxxx;\n"); break;
++        case 6: HL("  M = (dot(A.xyz, B.xyz) + B.w).xxxx;\n"); break;
++        case 7: HL("  M = dot(A, B).xxxx;\n"); break;
++        case 8: HL("  M = float4(1.0, A.y * B.y, A.z, B.w);\n"); break;
++        case 9: HL("  M = min(A, B);\n"); break;
++        case 10: HL("  M = max(A, B);\n"); break;
++        case 11: HL("  M = float4(A < B);\n"); break;
++        case 12: HL("  M = float4(A >= B);\n"); break;
++        case 13: HL("  a0 = (int)floor(A.x + 0.001); M = A;\n"); break;
++        default: HL("  M = 0;\n"); break;
++        }
++        switch (d->ilu) {
++        case 1: HL("  I = C;\n"); break;
++        case 2: HL("  I = (1.0 / C.x).xxxx;\n"); break;
++        case 3: HL("  { float f = 1.0 / C.x; float af = abs(f);"
++                   " if (af < 5.42101e-20) f = f < 0 ? -5.42101e-20 : 5.42101e-20;"
++                   " if (af > 1.884467e19) f = f < 0 ? -1.884467e19 : 1.884467e19; I = f.xxxx; }\n"); break;
++        case 4: HL("  I = rsqrt(abs(C.x)).xxxx;\n"); break;
++        case 5: HL("  { float fl = floor(C.x); I = float4(exp2(fl), C.x - fl, exp2(C.x), 1.0); }\n"); break;
++        case 6: HL("  { float ax = abs(C.x); if (ax == 0) I = float4(-asfloat(0x7f800000), 1.0, -asfloat(0x7f800000), 1.0);"
++                   " else { float e = floor(log2(ax)); I = float4(e, ax / exp2(e), log2(ax), 1.0); } }\n"); break;
++        case 7: HL("  { float nl = max(C.x, 0.0), nh = max(C.y, 0.0), p = clamp(C.w, -127.9961, 127.9961);"
++                   " I = float4(1.0, nl, C.x > 0 ? pow(nh, p) : 0.0, 1.0); }\n"); break;
++        default: HL("  I = 0;\n"); break;
++        }
++        if (d->mac_mask && d->mac_dst != DEC_NO_DST) {
++            if (d->mac_dst == 12) strcpy(dst, "oPos"); else snprintf(dst, sizeof dst, "r%u", d->mac_dst);
++            if (hl_mask(line, sizeof line, dst, "M", d->mac_mask)) HL("%s", line);
++        }
++        if (d->ilu_mask && d->ilu_dst != DEC_NO_DST) {
++            if (d->ilu_dst == 12) strcpy(dst, "oPos"); else snprintf(dst, sizeof dst, "r%u", d->ilu_dst);
++            if (hl_mask(line, sizeof line, dst, "I", d->ilu_mask)) HL("%s", line);
++        }
++        if (d->omask && d->to_o && d->oaddr < 13) {
++            if (d->oaddr == 0) strcpy(dst, "oPos"); else snprintf(dst, sizeof dst, "o%u", d->oaddr);
++            if (hl_mask(line, sizeof line, dst, d->from_ilu ? "I" : "M", d->omask)) HL("%s", line);
++        }
++        if (d->final)
++            break;
++    }
++    /* vsh_finish and transform_vertex's fix-ups, then raster_xf_*'s screen
++     * mapping (as the fixed-function shader does it). */
++    HL("  VOF o; float4 P = oPos;\n"
++       "  if ((P.w == 0.0 || isinf(P.w)) && (asuint(P.w) >> 31) == 0) P.w = 1.0;\n"
++       "  o.c0 = saturate(o3); o.c1 = saturate(o4);\n"
++       "  o.fog = pfog(o5.x);\n"
++       "  o.t0 = o9; o.t1 = o10; o.t2 = o11; o.t3 = o12;\n"
++       "  float w = P.w;\n"
++       "  float2 scr = trunc(P.xy * pmisc.xy * 16.0) / 16.0;\n"
++       "  float sx = scr.x * w, sy = scr.y * w;\n"
++       "  o.p = float4(sx * aa.x * inv_rt.x - w, w - sy * aa.y * inv_rt.y, P.z * w * zscale_inv, w);\n"
++       "  o.cd = float2((P.z - c[59].z) * w, w - 1e-3);\n"
++       "  return o; }\n");
++    return 1;
++}
++#undef HL
++
++static void hl_refresh(void)
++{
++    uint64_t h = 1469598103934665603ull;
++    uint32_t s, k;
++    if (s_hlsl_rev == s_program_revision && s_hlsl_cxt == s_cxt_write && s_dec_valid
++        && s_dec_rev == s_program_revision)
++        return;
++    if (!s_dec_valid || s_dec_rev != s_program_revision)
++        dec_program();
++    for (s = s_start_slot; s < NV2A_VSH_SLOTS && s < s_start_slot + s_dec_count; s++)
++        for (k = 0; k < 4; k++) {
++            h ^= s_program[s][k];
++            h *= 1099511628211ull;
++        }
++    h ^= s_dec_count;
++    h *= 1099511628211ull;
++    s_hlsl_hash = h;
++    s_hlsl_rev = s_program_revision;
++    s_hlsl_cxt = s_cxt_write;
++    s_hlsl_ok = -1;                                 /* generated on demand */
++}
++
++uint64_t nv2a_vsh_program_hash(uint32_t *used_inputs)
++{
++    hl_refresh();
++    if (s_hlsl_ok < 0) {
++        s_hlsl_ok = hl_generate();
++        if (!s_hlsl_ok) s_hlsl_used = 0;
++    }
++    if (used_inputs) *used_inputs = s_hlsl_used;
++    return s_hlsl_ok ? s_hlsl_hash : 0;
++}
++
++const char *nv2a_vsh_program_hlsl(void)
++{
++    nv2a_vsh_program_hash(NULL);
++    return s_hlsl_ok ? s_hlsl : NULL;
++}
++
++const float (*nv2a_vsh_constants(void))[4]
++{
++    return (const float (*)[4])s_const;
++}
++
+ static int vsh_run_fields(const float in[NV2A_VSH_INPUTS][4], Nv2aVshOutput *out);
+ 
+ int nv2a_vsh_run(const float in[NV2A_VSH_INPUTS][4], Nv2aVshOutput *out)
+diff --git a/src/kernel/nv2a_vsh_interp.h b/src/kernel/nv2a_vsh_interp.h
+index 8acb0af..1705c3f 100644
+--- a/src/kernel/nv2a_vsh_interp.h
++++ b/src/kernel/nv2a_vsh_interp.h
+@@ -58,4 +58,12 @@ const float *nv2a_vsh_constant(uint32_t index);   /* for traces */
+ void nv2a_vsh_constant_component(uint32_t index, uint32_t comp, uint32_t word);
+ void nv2a_vsh_set_instruction(uint32_t slot, const uint32_t words[4]);
+ 
++
++/* The current program as HLSL for a GPU back end (see nv2a_vsh_interp.c):
++ * a hash naming the program (0: not translatable -- it writes c[], or has no
++ * FINAL), the inputs it reads (bit k = v k), its source, and the constants. */
++uint64_t     nv2a_vsh_program_hash(uint32_t *used_inputs);
++const char  *nv2a_vsh_program_hlsl(void);
++const float (*nv2a_vsh_constants(void))[4];
++
+ #endif
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
 index 0f1c02e..818f1fd 100644
 --- a/src/kernel/xbox_memory_layout.c

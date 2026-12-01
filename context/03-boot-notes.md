@@ -386,3 +386,20 @@ The edge line did not reproduce in captures (1x, 2x, window resized to 16:9 / 5:
   reads) starts and plays (`RECOMP_APU_VOICE_LOG=1` traces voice on/off/pause with the guest caller;
   `RECOMP_FILE_TRACE=<substr>` traces opens/reads/closes of matching files).
 - `logs\\prev-run.log` keeps the run before the last.
+
+### Vertex programs on the GPU — 2026-11-30
+
+Mission 1 (Vaseria Village) ran at 30 fps: the executor interpreted the title's vertex programs
+on the CPU (`vsh_run_decoded` + `run_mac` ~35% of the executor, the main thread spinning in D3D
+waiting for it). `nv2a_vsh_interp.c` now also writes the decoded program as one HLSL function
+(`nv2a_vsh_program_hlsl`, same rules as the interpreter plus `vsh_finish` / `transform_vertex`'s
+fix-ups), the executor hands the back end the batch's inputs + the 192 constants
+(`Nv2aVshBatch`, `nv2a_backend_enable_vsh`), and `d3d11_backend.c` compiles each program on a
+worker thread (until ready its batches stay on the CPU, so no hitch). Village: **30 -> 60 fps**;
+the frame matches the CPU path except sub-pixel edges. `RECOMP_VSH_CPU=1` = old path. Programs
+that write c[] stay on the CPU.
+Also: present the last *screen-sized* target, not the last drawn (a 126x126 shadow-map pass could
+be last); the counter `offscreen-last flips` on the fps line says it has not happened yet.
+Open: user reports background audio crackle and flickering shadows in mission 1 -- the APU's
+output WAV (RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved; not
+reproduced.

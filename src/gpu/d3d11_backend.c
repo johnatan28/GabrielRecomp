@@ -90,6 +90,8 @@ static ID3D11Buffer        *s_ffp_vb, *s_ffp_ib, *s_ffp_cb;
 static UINT                 s_ffp_vb_pos, s_ffp_ib_pos;
 #define FFP_VB_BYTES (8u << 20)
 #define FFP_IB_BYTES (4u << 20)
+#define VSH_VB_BYTES (16u << 20)
+static ID3D11Buffer        *s_vsh_vb, *s_vsh_cb;   /* vertex programs (draw_vsh) */
 static ID3D11VertexShader  *s_blit_vs;
 static ID3D11PixelShader   *s_blit_ps;
 static ID3D11SamplerState  *s_blit_linear, *s_blit_point;
@@ -529,6 +531,16 @@ static int device_up(void)
         }
     }
     {
+        D3D11_BUFFER_DESC vd = { VSH_VB_BYTES, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
+                                 D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        D3D11_BUFFER_DESC cd = { 194 * 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
+                                 D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        ID3D11Device_CreateBuffer(s_dev, &vd, NULL, &s_vsh_vb);
+        ID3D11Device_CreateBuffer(s_dev, &cd, NULL, &s_vsh_cb);
+        if (!s_vsh_vb || !s_vsh_cb || !s_ffp_ib || getenv("RECOMP_VSH_CPU"))
+            nv2a_backend_enable_vsh(NULL);
+    }
+    {
         const char *e = getenv("VH_SCALE");
         int n = e ? atoi(e) : 1;
         s_scale = (UINT)(n >= 1 && n <= 4 ? n : 1);
@@ -604,6 +616,13 @@ typedef struct {
 static Target      s_rt[MAX_TARGETS];
 static DepthTarget s_zt[MAX_TARGETS];
 static Target     *s_bound_rt, *s_last_drawn;
+/* The last target drawn at the screen's size (the widest seen): what a flip
+ * shows. s_last_drawn alone presented Van Helsing's 126x126 shadow map, full
+ * screen, whenever the next frame's shadow pass ran before the flip landed
+ * (about 1 frame in 20 in the village) -- a black flash. */
+static Target     *s_last_screen;
+static uint32_t    s_screen_w;
+static unsigned long long s_stat_offscreen_flips;
 static DepthTarget *s_bound_zt;
 static unsigned    s_clock;
 static uint32_t   *s_conv;       /* conversion scratch */
@@ -838,6 +857,7 @@ static Target *target_get(const Nv2aSurface *s)
         if (old) lru = old;
         if (lru == s_bound_rt) s_bound_rt = NULL;
         if (lru == s_last_drawn) s_last_drawn = NULL;
+        if (lru == s_last_screen) s_last_screen = NULL;
         target_free(lru);
         t = lru;
         memset(&d, 0, sizeof d);
@@ -1502,6 +1522,172 @@ static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
     s_stat_ffp_draws++;
 }
 
+
+/* ---- the title's vertex programs on the GPU (nv2a_backend_enable_vsh) ----
+ *
+ * The executor hands over each program once as HLSL (nv2a_vsh_interp.c
+ * writes it, a function vp_main returning this file's VOF) and then batches
+ * of raw inputs plus the 192 constants. Programs compile on a worker thread:
+ * until one is ready its batches stay on the CPU path, so a new program costs
+ * no hitch, only a few frames of the old speed. */
+#define VSH_PROGRAMS 1024
+typedef struct {
+    uint64_t hash;
+    volatile LONG state;            /* 0 building, 1 ready, -2 failed */
+    uint32_t nused;
+    char *src;
+    ID3D11VertexShader *vs;
+    ID3D11InputLayout *layout;
+} VshProg;
+static VshProg s_vsh[VSH_PROGRAMS];
+static UINT s_vsh_vb_pos;
+static CRITICAL_SECTION s_vsh_lock;
+static CONDITION_VARIABLE s_vsh_cv;
+static int s_vsh_queue[VSH_PROGRAMS], s_vsh_qn;
+static unsigned long long s_stat_vsh_draws;
+static volatile LONG s_vsh_built, s_vsh_failed;
+
+static const char *k_vsh_prelude =
+"cbuffer PV : register(b2) { float4 c[192]; float4 pmisc; uint4 pctl; };\n"
+"float4 cr(int k) { return (k < 0 || k >= 192) ? c[0] : c[k]; }\n"
+"float pfog(float d) { if (pctl.x == 0) return 1.0; float px = pmisc.z, py = pmisc.w, f; uint fm_ = pctl.y;\n"
+"  if (isinf(d)) return (fm_ == 0x801 || fm_ == 0x802 || fm_ == 0x803) ? 0.0 : 1.0;\n"
+"  if (fm_ == 0x800 || fm_ == 0x802) f = px + exp2(d * py * 16.0) - 1.5;\n"
+"  else if (fm_ == 0x801 || fm_ == 0x803) f = px + exp2(-d * d * py * py * 32.0) - 1.5;\n"
+"  else f = px + d * py - 1.0;\n"
+"  if (fm_ == 0x802 || fm_ == 0x803 || fm_ == 0x804) f = abs(f);\n"
+"  if (isnan(f)) f = 1.0; return saturate(f); }\n";
+
+static VshProg *vsh_find(uint64_t hash, int insert)
+{
+    uint32_t i = (uint32_t)(hash ^ (hash >> 32)) & (VSH_PROGRAMS - 1), n;
+    for (n = 0; n < VSH_PROGRAMS; n++, i = (i + 1) & (VSH_PROGRAMS - 1)) {
+        if (s_vsh[i].hash == hash)
+            return &s_vsh[i];
+        if (!s_vsh[i].hash)
+            return insert ? &s_vsh[i] : NULL;
+    }
+    return NULL;
+}
+
+static DWORD WINAPI vsh_worker(LPVOID p)
+{
+    (void)p;
+    for (;;) {
+        VshProg *g;
+        ID3DBlob *blob = NULL;
+        D3D11_INPUT_ELEMENT_DESC el[16];
+        uint32_t j;
+        int ok = 0;
+
+        EnterCriticalSection(&s_vsh_lock);
+        while (!s_vsh_qn)
+            SleepConditionVariableCS(&s_vsh_cv, &s_vsh_lock, INFINITE);
+        g = &s_vsh[s_vsh_queue[--s_vsh_qn]];
+        LeaveCriticalSection(&s_vsh_lock);
+
+        if (compile_src(g->src, "vp_main", "vs_5_0", &blob)) {
+            ID3D11Device_CreateVertexShader(s_dev, ID3D10Blob_GetBufferPointer(blob),
+                                            ID3D10Blob_GetBufferSize(blob), NULL, &g->vs);
+            for (j = 0; j < g->nused; j++) {
+                el[j].SemanticName = "ATTR";
+                el[j].SemanticIndex = j;
+                el[j].Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                el[j].InputSlot = 0;
+                el[j].AlignedByteOffset = 16 * j;
+                el[j].InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
+                el[j].InstanceDataStepRate = 0;
+            }
+            if (g->nused)
+                ID3D11Device_CreateInputLayout(s_dev, el, g->nused, ID3D10Blob_GetBufferPointer(blob),
+                                               ID3D10Blob_GetBufferSize(blob), &g->layout);
+            ID3D10Blob_Release(blob);
+            ok = g->vs && (g->layout || !g->nused);
+        }
+        free(g->src);
+        g->src = NULL;
+        if (ok) InterlockedIncrement(&s_vsh_built);
+        else InterlockedIncrement(&s_vsh_failed);
+        InterlockedExchange(&g->state, ok ? 1 : -2);
+    }
+    return 0;
+}
+
+static int vsh_prepare(uint64_t hash, uint32_t nused, const char *src)
+{
+    static int started;
+    VshProg *g = vsh_find(hash, 0);
+    size_t a, b, c;
+
+    if (g)
+        return (int)g->state;
+    if (!src)
+        return -1;
+    g = vsh_find(hash, 1);
+    if (!g)
+        return -2;                                  /* table full: CPU */
+    g->hash = hash;
+    g->nused = nused;
+    if (!*src || nused > 16 || !s_dev) {
+        g->state = -2;
+        return -2;
+    }
+    a = strlen(k_rc_hlsl); b = strlen(k_vsh_prelude); c = strlen(src);
+    g->src = (char *)malloc(a + b + c + 1);
+    if (!g->src) { g->state = -2; return -2; }
+    memcpy(g->src, k_rc_hlsl, a);
+    memcpy(g->src + a, k_vsh_prelude, b);
+    memcpy(g->src + a + b, src, c + 1);
+    g->state = 0;
+    if (!started) {
+        started = 1;
+        InitializeCriticalSection(&s_vsh_lock);
+        InitializeConditionVariable(&s_vsh_cv);
+        CloseHandle(CreateThread(NULL, 0, vsh_worker, NULL, 0, NULL));
+    }
+    EnterCriticalSection(&s_vsh_lock);
+    s_vsh_queue[s_vsh_qn++] = (int)(g - s_vsh);
+    LeaveCriticalSection(&s_vsh_lock);
+    WakeConditionVariable(&s_vsh_cv);
+    return 0;
+}
+
+static void draw_vsh(const Nv2aSurface *s, const Nv2aBatch *b)
+{
+    const Nv2aVshBatch *v = b->vsh;
+    VshProg *g = vsh_find(v->hash, 0);
+    D3D11_MAPPED_SUBRESOURCE m;
+    UINT stride = v->nused ? v->nused * 16u : 16u;
+    UINT vbytes = v->nvertices * stride, ibytes = v->nindices * 4u, vo = 0, io;
+
+    if (!g || g->state != 1 || !s_vsh_vb || !s_vsh_cb || ibytes > FFP_IB_BYTES)
+        return;
+    if (v->nused && vbytes > VSH_VB_BYTES)
+        return;
+    if (!rc_bind(s, b, g->vs, g->layout))
+        return;
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vsh_cb, 0,
+                                       D3D11_MAP_WRITE_DISCARD, 0, &m)))
+        return;
+    memcpy(m.pData, v->c, 192 * 16);
+    memcpy((uint8_t *)m.pData + 192 * 16, v->misc, 16);
+    memcpy((uint8_t *)m.pData + 193 * 16, v->ctl, 16);
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_vsh_cb, 0);
+    if (v->nused) {
+        vo = vb_put(s_vsh_vb, &s_vsh_vb_pos, VSH_VB_BYTES, v->inputs, vbytes);
+        if (vo == ~0u)
+            return;
+    }
+    io = vb_put(s_ffp_ib, &s_ffp_ib_pos, FFP_IB_BYTES, v->indices, ibytes);
+    if (io == ~0u)
+        return;
+    ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 2, 1, &s_vsh_cb);
+    ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_vsh_vb, &stride, &vo);
+    ID3D11DeviceContext_IASetIndexBuffer(s_ctx, s_ffp_ib, DXGI_FORMAT_R32_UINT, io);
+    ID3D11DeviceContext_DrawIndexed(s_ctx, v->nindices, 0, 0);
+    s_stat_vsh_draws++;
+}
+
 static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
 {
     const Nv2aRenderState *r = b->state;
@@ -1518,6 +1704,10 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         no_rc = getenv("VH_NO_RC") != NULL;
     if (b->ffp) {
         draw_ffp(s, b);
+        goto done_draw;
+    }
+    if (b->vsh) {
+        draw_vsh(s, b);
         goto done_draw;
     }
     if (b->ex && b->combiner && !no_rc) {
@@ -1572,6 +1762,10 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
     }
 done_draw:
     s_last_drawn = s_bound_rt;
+    if (s_bound_rt && s_bound_rt->w >= s_screen_w) {
+        s_screen_w = s_bound_rt->w;
+        s_last_screen = s_bound_rt;
+    }
     s_stat_draws++;
     s_stat_tris += b->count / 3;
     s_t_draw += qpc() - t0;
@@ -1699,7 +1893,9 @@ static void be_present_sync(void)
     static int rb_mode = -1;            /* 0 none, 1 async, 2 sync */
     LONGLONG t0 = qpc();
     int own, mode;
-    Target *t = s_last_drawn;
+    Target *t = s_last_screen ? s_last_screen : s_last_drawn;
+    if (s_last_screen && s_last_drawn && s_last_screen != s_last_drawn)
+        s_stat_offscreen_flips++;
 
     if (!s_dev || s_failed || !t) return;
     if (rb_mode < 0) {
@@ -1730,11 +1926,12 @@ static void be_flip(void)
         QueryPerformanceFrequency(&f);
         ms = 1000.0 / (double)f.QuadPart / nf;
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
-                " | rc %llu ffp %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
+                " | rc %llu ffp %llu vsh %llu (progs %ld, failed %ld) | offscreen-last flips %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
-                (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_tex_new, s_stat_tex_changed,
+                (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_vsh_draws,
+                (long)s_vsh_built, (long)s_vsh_failed, s_stat_offscreen_flips, s_stat_tex_new, s_stat_tex_changed,
                 s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
-        s_stat_ffp_draws = s_stat_tex_new = s_stat_tex_changed = 0;
+        s_stat_ffp_draws = s_stat_vsh_draws = s_stat_offscreen_flips = s_stat_tex_new = s_stat_tex_changed = 0;
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
         s_stat_rc_draws = 0;
@@ -1748,5 +1945,6 @@ void gabriel_d3d11_backend_register(void)
 {
     nv2a_backend_register_with_present_sync(&s_backend, be_present_sync);
     nv2a_backend_enable_ffp(1);
+    nv2a_backend_enable_vsh(vsh_prepare);
     fprintf(stderr, "[D3D11] NV2A back end registered (VH_RENDERER=cpu for the CPU rasteriser)\n");
 }
