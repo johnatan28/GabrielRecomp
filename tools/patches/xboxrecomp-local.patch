@@ -1,5 +1,58 @@
+diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
+index c366f49..92e6d00 100644
+--- a/src/apu/apu_vp.c
++++ b/src/apu/apu_vp.c
+@@ -31,6 +31,40 @@
+ #define DPRINTF(fmt, ...) do { } while (0)
+ #endif
+ 
++/* RECOMP_APU_VOL_TRACE=<first voice>: every SET_VOICE_TAR_VOLA for voices
++ * from that one up, with the guest return addresses on the writing thread's
++ * stack (the write traps synchronously on the guest thread) -- who decided a
++ * voice's volume. First 400 writes. */
++extern void *xbox_GetMemoryOffset(void);
++#if defined(_MSC_VER)
++extern __declspec(thread) uint32_t g_esp;
++#else
++extern _Thread_local uint32_t g_esp;
++#endif
++static void apu_vol_trace(uint32_t v, uint32_t arg)
++{
++    static int first = -2, left = 400;
++    if (first == -2) {
++        const char *e = getenv("RECOMP_APU_VOL_TRACE");
++        first = e ? atoi(e) : -1;
++    }
++    if (first < 0 || (int)v < first || left <= 0)
++        return;
++    left--;
++    fprintf(stderr, "[APU-VOL] v=%u vola=%08X (vol0 %03X vol1 %03X) ra:", v, arg,
++            arg & 0xFFF, (arg >> 12) & 0xFFF);
++    if (g_esp) {
++        const uint32_t *sp = (const uint32_t *)((uintptr_t)xbox_GetMemoryOffset() + g_esp);
++        int i, n = 0;
++        for (i = 0; i < 160 && n < 14; i++)
++            if (sp[i] >= 0x00011000u && sp[i] < 0x00260000u) {
++                fprintf(stderr, " %08X", sp[i]);
++                n++;
++            }
++    }
++    fprintf(stderr, "\n");
++}
++
+ /* RECOMP_APU_SSL_ADVANCE=1: a stream voice passes through an empty segment
+  * list to the other one, and a list it has played is empty until the title
+  * writes it again.
+@@ -423,6 +457,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
+     case NV1BA0_PIO_SET_VOICE_TAR_VOLA:
+         voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+                        NV_PAVS_VOICE_TAR_VOLA, 0xFFFFFFFF, argument);
++        apu_vol_trace((uint32_t)d->regs[NV_PAPU_FECV], argument);
+         break;
+     case NV1BA0_PIO_SET_VOICE_TAR_VOLB:
+         voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index b6e73e0..e07afdd 100644
+index b6e73e0..ea307b7 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
 @@ -2052,6 +2052,27 @@ static void bridge_KeSetEvent(void)
@@ -30,7 +83,43 @@ index b6e73e0..e07afdd 100644
  /* ── KeWaitForSingleObject (ordinal 159) ─────────────────── */
  static void bridge_KeWaitForSingleObject(void)
  {
-@@ -3245,9 +3266,24 @@ static void kernel_vblank_raise(void)
+@@ -2362,10 +2383,27 @@ static void bridge_KeDelayExecutionThread(void)
+  * failure surfaced later somewhere unrelated. Report the code and stop
+  * pretending the call succeeded.
+  */
++/* The guest return addresses on the caller's stack (a scan, like the crash
++ * report): which code asked for the bug check. */
++static void bugcheck_guest_stack(void)
++{
++    int i, n = 0;
++    fprintf(stderr, "  [KERNEL]     guest ra: caller %08X;", g_xbox_kernel_caller);
++    for (i = 0; i < 128 && n < 16; i++) {
++        uint32_t w = (uint32_t)BRIDGE_MEM32(g_esp + (uint32_t)i * 4);
++        if (w >= 0x00011000u && w < 0x00260000u) {
++            fprintf(stderr, " %08X", w);
++            n++;
++        }
++    }
++    fprintf(stderr, "\n");
++}
++
+ static void bridge_KeBugCheck(void)
+ {
+     fprintf(stderr, "  [KERNEL] *** KeBugCheck: code=0x%08X ***\n",
+             STACK_ARG(0));
++    bugcheck_guest_stack();
+     fflush(stderr);
+     g_eax = 0;
+ }
+@@ -2376,6 +2414,7 @@ static void bridge_KeBugCheckEx(void)
+             "(0x%08X, 0x%08X, 0x%08X, 0x%08X) ***\n",
+             STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
+             STACK_ARG(3), STACK_ARG(4));
++    bugcheck_guest_stack();
+     fflush(stderr);
+     g_eax = 0;
+ }
+@@ -3245,9 +3284,24 @@ static void kernel_vblank_raise(void)
   * edge, 0 when vblanks are off. */
  #define VBLANK_RESTART_NS 100000000ull
  
@@ -56,7 +145,7 @@ index b6e73e0..e07afdd 100644
  }
  
  static int kernel_vblank_tick_ns(uint64_t now_ns, uint64_t *next_due_ns)
-@@ -3500,9 +3536,9 @@ static void bridge_KeConnectInterrupt(void)
+@@ -3500,9 +3554,9 @@ static void bridge_KeConnectInterrupt(void)
          if (vector < XBOX_MAX_VECTORS) {
              g_connected_isr[vector] = interrupt_va;
              fprintf(stderr, "  [KERNEL] KeConnectInterrupt: vector %u -> "

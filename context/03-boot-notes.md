@@ -344,3 +344,23 @@ after these executor/back-end trims:
 Result: start view 30 -> ~58 fps at 1x and 2x. `sub_00152D20` (D3D KickOff: sets PFB 0x100410
 bit 16 and spins until it clears) is where the guest waits; the executor acks it every 256 words,
 and not while a flip is held — that wait is the vsync pacing itself.
+
+## First human playthrough (prologue to Hyde) — 2026-11-30
+
+Johnatan played the prologue through the Hyde fight on the double-clickable exe. Reported: no music
+at any point; a buggy line at the frame edges "like a wrong resolution"; after Hyde died, stutter
+and fps drop. `logs/last-run.log` of that run (copy: save in `logs/save_backup_postboss`):
+- 60 fps flips throughout, so the stutter is not the renderer;
+- after the boss, `d:\\data\\sounds\\xmu0_6.xib` (mission 0-6 music bank) is opened ~19 times a second
+  (2236 opens, all succeed) until the end — the music system retrying a start in a loop. Before the
+  boss no xmu file is opened at all (the title menu opens `xmn.xib`, gameplay `xam15_30.xib`,
+  cutscenes `xcn0_6.xib`);
+- `KeBugCheck(0x0A)` x6 some 20 s after the boss (the bridge logs and returns; now it also prints
+  the guest return addresses), then an access violation in `sub_000FE1E3+0x3041` reading a wild
+  pointer (0xBE5C698A) -> game closed.
+APU voice trace (`RECOMP_APU_TRACE=1`, `RECOMP_APU_VOL_TRACE=<voice>` new: who wrote a voice's
+volume): in the menu and gameplay no voice is a music stem; 72-75 are 3D emitters attenuated by
+distance in game code `sub_00103DC0` (below 1e-4 -> -10000 mB), 68-71 the ambience. So the music
+is never started, not muted. Next: find the musicset/startmusic script path and why its stream
+start fails (stream slot / async read completion), and the bug check's caller.
+The edge line did not reproduce in captures (1x, 2x, window resized to 16:9 / 5:4: clean edges).
