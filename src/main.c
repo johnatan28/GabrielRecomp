@@ -440,6 +440,69 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* ── launch defaults ───────────────────────────────────────── */
+
+/* Double-clicking build\Release\GabrielRecomp.exe starts it in build\Release
+ * with none of the bring-up switches set. So: if game\default.xbe is not in
+ * the working directory, look for it next to the exe and up to three folders
+ * above it, and run from there; and if the caller set none of the switches
+ * (RECOMP_PB_EXEC unset), apply the ones scripts\run-dev.bat sets. Anything
+ * already in the environment wins. VH_NO_DEFAULTS=1 turns both off. */
+static void vh_setenv_default(const char *name, const char *value)
+{
+    if (!getenv(name))
+        _putenv_s(name, value);
+}
+
+static void vh_launch_defaults(void)
+{
+    static const char *const defaults[][2] = {
+        { "RECOMP_PB_EXEC", "1" },       { "RECOMP_PB_WALK", "dma" },
+        { "RECOMP_TITLE_KEVENTS", "1" }, { "RECOMP_VBLANK", "paced" },
+        { "RECOMP_AC97_READY", "1" },    { "RECOMP_USB", "1" },
+        { "RECOMP_ASYNC_IO", "1" },      { "RECOMP_FB_WINDOW", "1" },
+        { "RECOMP_KEYBOARD", "1" },
+    };
+    char dir[MAX_PATH], probe[MAX_PATH + 32];
+    DWORD attr;
+    int up, plain;
+    size_t i;
+
+    if (getenv("VH_NO_DEFAULTS"))
+        return;
+    attr = GetFileAttributesA(YOUR_GAME_XBE_PATH);
+    if (attr == INVALID_FILE_ATTRIBUTES
+        && GetModuleFileNameA(NULL, dir, sizeof dir) && strrchr(dir, '\\')) {
+        *strrchr(dir, '\\') = 0;                       /* the exe's folder */
+        for (up = 0; up < 4; up++) {
+            snprintf(probe, sizeof probe, "%s\\%s", dir, YOUR_GAME_XBE_PATH);
+            if (GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES) {
+                SetCurrentDirectoryA(dir);
+                break;
+            }
+            if (!strrchr(dir, '\\'))
+                break;
+            *strrchr(dir, '\\') = 0;
+        }
+    }
+    plain = getenv("RECOMP_PB_EXEC") == NULL;
+    if (!plain)
+        return;
+    for (i = 0; i < sizeof defaults / sizeof defaults[0]; i++)
+        vh_setenv_default(defaults[i][0], defaults[i][1]);
+    /* Started from Explorer: no console to read, so keep the log the way
+     * run-dev.bat does (logs\last-run.log). */
+    {
+        HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD type = (h && h != INVALID_HANDLE_VALUE) ? GetFileType(h) : FILE_TYPE_UNKNOWN;
+        if (type != FILE_TYPE_DISK && type != FILE_TYPE_PIPE) {
+            CreateDirectoryA("logs", NULL);
+            if (freopen("logs\\last-run.log", "w", stderr))
+                setvbuf(stderr, NULL, _IONBF, 0);
+        }
+    }
+}
+
 /* ── WinMain ───────────────────────────────────────────────── */
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
@@ -457,6 +520,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
 
+    vh_launch_defaults();
     printf("=== GabrielRecomp - Van Helsing (Xbox) - Static Recompilation ===\n");
     printf("Loading XBE...\n");
 
@@ -471,7 +535,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Step 1: Load XBE */
     if (!load_xbe(YOUR_GAME_XBE_PATH, &xbe_data, &xbe_size)) {
         MessageBoxA(NULL, "Failed to load default.xbe.\n"
-                    "Place the game files in the 'game' subdirectory.",
+                    "Place the game files in the 'game' folder of the project\n"
+                    "(next to build\\), or run scripts\\run-dev.bat from the project folder.",
                     "GabrielRecomp", MB_ICONERROR);
         return 1;
     }
