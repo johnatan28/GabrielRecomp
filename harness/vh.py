@@ -173,7 +173,8 @@ def cmd_bug(a):
         b = bugs.load_bug(a.id)
         if not b.get("repro_scenario"):
             raise HarnessError(f"{a.id} has no repro_scenario: {b.get('repro_gap') or 'add one before verifying'}")
-        res = runner.run_scenario(b["repro_scenario"], exe=Path(a.exe) if a.exe else None, tag=a.id.lower(),
+        res = runner.run_scenario(b["repro_scenario"], profile=a.profile, exe=Path(a.exe) if a.exe else None,
+                                  tag=a.tag or a.id.lower(),
                                   extra_checks=bugs.detectors(b), bug_id=a.id)
         print((Path(res["dir"]) / "summary.md").read_text(encoding="utf-8"))
         v = res["verdict"]
@@ -243,6 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     vf = bs.add_parser("verify", help="run the bug's repro scenario with its detectors")
     vf.add_argument("id")
     vf.add_argument("--exe")
+    vf.add_argument("--profile", help="override the scenario profile (control runs use nofix)")
+    vf.add_argument("--tag", help="run id suffix (default: the bug id)")
     st = bs.add_parser("status", help="change status (verified/not-reproduced need a run as evidence)")
     st.add_argument("id")
     st.add_argument("status", choices=bugs.STATUSES)

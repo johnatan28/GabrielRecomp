@@ -1,6 +1,6 @@
 id = "VH-007"
 title = "Guest memory corruption: USB model overwrote .data (free() pointer -> 0xCCCCCCC0)"
-status = "fix-unverified"
+status = "verified"
 area = "kernel"
 reported = "2026-11-30"
 reported_by = "claude (hardware write watchpoint RECOMP_WATCH)"
@@ -19,11 +19,9 @@ evidence = [
 hypothesis = "Proven by the watchpoint trace (writer in ohci.c bus_resolve) and by the fix: contiguous memory handed out from physical 0x1000 overlapped the image, the OHCI model read .text bytes as endpoint pointers and wrote through them into .data. Fix: RECOMP_CONTIG_AVOID_IMAGE=1 (default of the exe), commit 1dc1bfe."
 
 repro_scenario = "continue-save"
-# No failing control exists on the current exe: a Continue run with the old environment (no contig fix, no guest
-# lock, VH_NO_DEFAULTS=1; old memory layout confirmed in the log) was CLEAN too (run 261204-035448-neg-contig-overlap,
-# local evidence). Other toolkit changes since then may also mask it. To get a control, build the commit before
-# 1dc1bfe, run `vh.py bug verify VH-007 --exe <old exe>` (it should FAIL no_wild_icall), then verify the current exe.
-control_gap = "no failing control on the current exe; see comment above"
+# Control (bug reproducing): bash harness/build_control.sh 1bc1688, then
+#   vh.py bug verify VH-007 --exe logs/harness/control-1bc1688/build/Release/GabrielRecomp.exe --profile nofix
+# fails no_wild_icall (the old environment alone, on the CURRENT exe, does not reproduce it: other toolkit changes mask it).
 
 [[detector]]
 id = "no_wild_icall"
@@ -36,3 +34,11 @@ at = "2026-12-04T00:00:00"
 from = "open"
 to = "fix-unverified"
 reason = "fixed in 1dc1bfe (RECOMP_CONTIG_AVOID_IMAGE); registry created afterwards, so this transition is retroactive"
+
+[[history]]
+at = "2026-12-04T18:55:38+00:00"
+from = "fix-unverified"
+to = "verified"
+run = "261204-185210-continue-save-vh007-fixed"
+control = "261204-184837-continue-save-vh007-control"
+reason = "control: exe 1bc1688 + nofix profile fails no_wild_icall; fixed: current exe (commit 12cad1a, src/main.c and d3d11_backend.c with uncommitted edits) clean in the same scenario"

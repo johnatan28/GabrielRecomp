@@ -89,7 +89,7 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
   `[[milestone]]` (name + log regex), `[[check]]`. Validated before running. Current: `boot-menu` (cold boot to the title
   menu, fresh save), `continue-save` (Continue from the saved checkpoint = start of the Hyde fight, then 190 s of monkey play; reaches the
   title -> level sound transition, so it exercises the code path where VH-007 used to show up).
-- `profiles.toml`: env sets. `dev` = `scripts/run-dev.bat`; `player` = no switches (what a double-click does); `perf`, `audio`, `hang`.
+- `profiles.toml`: env sets. `dev` = `scripts/run-dev.bat`; `player` = no switches (what a double-click does); `perf`, `audio`, `hang`; `nofix` = control for VH-007 (old exe only).
   Changing a profile changes what every scenario measures.
 - `bugs/VH-NNN.toml`: symptom, evidence, hypothesis (labelled as such), `repro_scenario`, `[[detector]]` checks.
   `vh.py bug verify ID` runs the repro with the detectors added. Status changes are gated by evidence:
@@ -105,10 +105,10 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.
   A bug with no detector (VH-001 music, VH-005 crackle) can only be closed by a human.
-- VH-007 has no failing control today: the old environment (no contig fix, no guest lock) booted and played clean on the
-  current exe too (run 261204-035448-neg-contig-overlap; the old memory layout was confirmed in its log). So the
-  `no_wild_icall` detector is validated only against the historical logs (every pre-fix boot flags it, every log from
-  `watch1.log` on is clean; VH-007.toml), not by re-introducing the bug.
+- A control needs an exe from BEFORE the fix: `bash harness/build_control.sh <commit>` builds it in
+  `logs/harness/control-<commit>/` (source via `git archive`, toolkit clone + that commit's patch, ~9 min; touches nothing
+  in your tree), then `bug verify ID --exe <that exe> --profile nofix`. Only VH-007 has one so far: the old environment on
+  the *current* exe does not reproduce it (other toolkit changes mask it), the old *build* does.
   `continue-save` loads the *start* of the Hyde fight, so bugs that happen after Hyde dies (VH-002, VH-003) or in
   mission 1 (VH-006) carry a `repro_gap` instead of a false repro.
 - Monkey play is deterministic in its *inputs*; game state still depends on load timing, so two runs can differ.

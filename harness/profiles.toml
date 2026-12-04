@@ -70,3 +70,16 @@ RECOMP_KEYBOARD = "1"
 RECOMP_GUEST_LOCK = "1"
 RECOMP_CONTIG_AVOID_IMAGE = "1"
 RECOMP_WATCHDOG_SECS = "300"
+
+[profiles.nofix]
+description = "CONTROL for VH-007: dev WITHOUT RECOMP_GUEST_LOCK and RECOMP_CONTIG_AVOID_IMAGE. Only meaningful with an exe built before 1dc1bfe (harness/build_control.sh), whose launch defaults do not set them"
+[profiles.nofix.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
