@@ -109,6 +109,10 @@ beside another game); `session press NAME lup:2000 a:200 ...` feeds `RECOMP_PAD_
 copies the session's save to `logs/` (never overwrites). A session is a tool, not evidence: no verdict, no manifest.
 Blind play is slow: one screenshot per move, fixed camera cuts. A 4-minute seeded monkey sequence in the galleries met no enemy.
 
+**Jogar de verdade:** o atalho `Van Helsing - Jogar` na area de trabalho (`harness/play.bat`, = `vh.py play`) abre o jogo com
+som, save isolado copiado de `logs/save_backup_postboss` (`--seed` troca) e, ao fechar a janela do jogo, imprime o resumo da
+sessao e guarda o save em `logs/save_backup_play_<MMDD_HHMM>` (`--save-as` escolhe o nome; nunca sobrescreve).
+
 ## What this does NOT prove
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.

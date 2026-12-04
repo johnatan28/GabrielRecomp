@@ -41,7 +41,8 @@ def _alive(pid: int) -> bool:
 
 
 def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | None = None,
-          exe_cmd: list[str] | None = None, preflight: bool = True, sessions_dir: Path | None = None) -> dict:
+          exe_cmd: list[str] | None = None, preflight: bool = True, sessions_dir: Path | None = None,
+          mute: bool = True) -> dict:
     d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
     if d.exists():
         raise HarnessError(f"session {name} already exists ({rel(d)}); stop it or pick another name")
@@ -72,7 +73,7 @@ def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | 
         shutil.copytree(sp, save / "UDATA", dirs_exist_ok=True)
     live = d / "pad_live.txt"
     live.write_bytes(b"")
-    env = runner.build_env({"mute": True}, profile, save)
+    env = runner.build_env({"mute": mute}, profile, save)
     env["RECOMP_PAD_LIVE"] = str(live)
     log = open(d / "run.log", "wb")
     proc = subprocess.Popen(exe_cmd or [str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log,
@@ -133,6 +134,49 @@ def restore_window() -> bool:
         u.ShowWindow(h, 4)              # SW_SHOWNOACTIVATE
         time.sleep(0.5)
     return True
+
+
+def bring_to_front() -> bool:
+    """Best effort: restore the game window and ask Windows to put it in front (a human is about to play)."""
+    import ctypes
+    import ctypes.wintypes as wt
+    for _ in range(60):                       # the window appears some seconds after the process starts
+        if restore_window():
+            break
+        time.sleep(0.5)
+    else:
+        return False
+    u = ctypes.WinDLL("user32")
+    u.FindWindowA.restype = wt.HWND
+    u.FindWindowA.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    u.SetForegroundWindow.argtypes = [wt.HWND]
+    h = u.FindWindowA(b"XboxRecompFramebuffer", None)
+    return bool(h and u.SetForegroundWindow(h))
+
+
+def play(save_name: str | None = None, seed: str | None = "logs/save_backup_postboss", profile: str = "dev") -> int:
+    """A human plays: sound on, window in front, isolated save. When the game exits, print the triage of the log and keep
+    the session's save as logs/save_backup_<name> (never overwriting) so scenarios can be built from it."""
+    stamp = time.strftime("%m%d_%H%M")
+    name = f"p{stamp}"
+    st = start(name, seed=seed if seed and (ROOT / seed).is_dir() else None, profile=profile, mute=False)
+    print(f"Jogo aberto (pid {st['pid']}), save isolado em logs/harness/sessions/{name}/save")
+    print(f"Seed: {st['seed'] or 'nenhum (jogo novo)'}.  Seu save real nao e tocado.")
+    print("Feche a janela do jogo quando terminar (ou Ctrl+C aqui). Vou resumir a sessao e guardar o save.")
+    if not bring_to_front():
+        print("(nao consegui trazer a janela para a frente; procure na barra de tarefas)")
+    try:
+        while _alive_pid(st["pid"]):
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        print("\nCtrl+C: encerrando o jogo desta sessao.")
+    print()
+    print(status(name))
+    target_name = save_name or f"save_backup_play_{stamp}"
+    print(stop(name, target_name))
+    print(f"\nLog: logs/harness/sessions/{name}/run.log")
+    print(f"Triagem: py -3 harness/vh.py triage logs/harness/sessions/{name}/run.log")
+    return 0
 
 
 def shot(name: str, grab=None, sessions_dir: Path | None = None) -> Path:

@@ -193,6 +193,10 @@ def cmd_bug(a):
         print(f"{a.id} -> {a.status}")
 
 
+def cmd_play(a):
+    return session.play(a.save_as, seed=a.seed, profile=a.profile)
+
+
 def cmd_session(a):
     if a.sub == "start":
         st = session.start(a.name, seed=a.seed, profile=a.profile, exe=Path(a.exe) if a.exe else None)
@@ -268,6 +272,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--control", help="run id of a FAILED run of the same scenario before the fix")
     st.add_argument("--no-control", action="store_true", help="no failing baseline exists (needs --reason)")
     bg.set_defaults(fn=cmd_bug)
+    pl = sub.add_parser("play", help="play by hand: sound on, isolated save, summary + save kept when you close the game")
+    pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
+    pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")
+    pl.add_argument("--profile", default="dev")
+    pl.set_defaults(fn=cmd_play)
     se = sub.add_parser("session", help="keep a real game alive and drive it by hand (to produce checkpoints)")
     ss = se.add_subparsers(dest="sub", required=True)
     s1 = ss.add_parser("start")
