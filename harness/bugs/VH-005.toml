@@ -7,15 +7,18 @@ reported_by = "johnatan"
 needs_human = true
 
 symptom = """
-Crackle in the background audio in mission 1. NOT reproduced: the APU's own output WAV
-(RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved.
+Crackle in the background audio. Report 2026-12-04 (johnatan, playing the current build): in ONE ear the sound is normal and in
+the other it clicks ("tete, tete, tete") under the background sound/music, which also stutters. Earlier report: mission 1.
+Earlier note said the APU's own output WAV (RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved: that
+checked level/dropouts only, not per channel (see lead below).
 """
 
 evidence = [
   "context/03-boot-notes.md: 'Vertex programs on the GPU' - Open items",
 ]
 
-hypothesis = "HYPOTHESIS (unproven): the crackle is added after the APU mix (XAudio2 buffer sizing/underruns on the host) or only appears under load; the WAV path would not show it."
+hypothesis = "HYPOTHESIS (unproven): a one-channel defect points at the mix/voice for that channel, not at host underruns (those hit both ears). LEAD: `vh.py audio logs/wav_lk.wav` (and tr2/wav_nolk, captures of 2026-11-30) finds the RIGHT channel noisy and the left clean at 90-98 s of the run: 1458 isolated clicks on R vs ~0 on L, same moment in three runs, independent of the guest lock. NOT yet matched to a voice/file, so it may still be a legit hard-panned noisy effect: use RECOMP_APU_VOICE_LOG / RECOMP_APU_SOLO at ~90 s."
 
-# Needs a scenario in mission 1 with profile "audio" and a human ear on the result.
+# Next: re-capture the WAV with the CURRENT exe (profile "audio"), run `vh.py audio` on it, identify the voice at the flagged stretch.
+# Needs a human ear on the result to close.
 repro_scenario = ""

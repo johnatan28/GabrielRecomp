@@ -1,5 +1,5 @@
 id = "VH-006"
-title = "Flickering shadows in mission 1"
+title = "Flickering shadows (opening cutscene, Hyde fight, missions)"
 status = "open"
 area = "gpu"
 reported = "2026-11-30"
@@ -7,9 +7,11 @@ reported_by = "johnatan"
 needs_human = true
 
 symptom = """
-Shadows flicker in mission 1 (Vaseria Village). Not reproduced in captures. Possible link: a 126x126
-shadow-map pass being the last drawn target and getting presented; the exe now presents the last
-screen-sized target and counts the other case as `offscreen-last flips` on the fps line.
+Shadows flicker. Report 2026-12-04 (johnatan, current build): in the opening cutscene and in the boss fight (Hyde), and the
+mission 2 / mission 1 flicker reported before is still there ("already flickered before and was not fixed"). So it is not only
+mission 1. Not reproduced in captures: a single screenshot cannot show flicker. Possible link: a 126x126 shadow-map pass being
+the last drawn target and getting presented; the exe now presents the last screen-sized target and counts the other case as
+`offscreen-last flips` on the fps line.
 """
 
 evidence = [
@@ -20,7 +22,7 @@ hypothesis = "HYPOTHESIS: if `offscreen-last flips` stays 0 over a long mission-
 
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
-repro_gap = "Mission 1 (Vaseria Village) is not reachable yet: continue-save starts in the Notre Dame galleries. Needs a save that loads into mission 1."
+repro_gap = "Two things missing: (1) a reachable scenario — a NEW GAME from the title runs the opening cutscene and needs no save, so it is the cheapest repro to add; (2) a flicker measure: the harness only looks at single screenshots. Needs consecutive frames and a frame-to-frame change score on the shadow regions."
 
 [[detector]]
 id = "no_offscreen_present"

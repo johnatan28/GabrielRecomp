@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from vhlib import bugs, checks, report, runner, session, status  # noqa: E402
+from vhlib import audio, bugs, checks, report, runner, session, status  # noqa: E402
 from vhlib.common import (PLAYTESTS, ROOT, RUNS, HarnessError, git_state, read_json, safe_id,  # noqa: E402
                           utc_now, write_json)
 from vhlib.logparse import parse_file  # noqa: E402
@@ -193,6 +193,10 @@ def cmd_bug(a):
         print(f"{a.id} -> {a.status}")
 
 
+def cmd_audio(a):
+    print(audio.render(audio.analyze(a.wav, a.thr)))
+
+
 def cmd_play(a):
     return session.play(a.save_as, seed=a.seed, profile=a.profile)
 
@@ -272,6 +276,10 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--control", help="run id of a FAILED run of the same scenario before the fix")
     st.add_argument("--no-control", action="store_true", help="no failing baseline exists (needs --reason)")
     bg.set_defaults(fn=cmd_bug)
+    au = sub.add_parser("audio", help="per-channel click analysis of a stereo WAV (one-ear crackle)")
+    au.add_argument("wav")
+    au.add_argument("--thr", type=int, default=audio.DEFAULT_THR)
+    au.set_defaults(fn=cmd_audio)
     pl = sub.add_parser("play", help="play by hand: sound on, isolated save, summary + save kept when you close the game")
     pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
     pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")

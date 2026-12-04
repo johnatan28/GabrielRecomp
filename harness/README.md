@@ -113,6 +113,10 @@ Blind play is slow: one screenshot per move, fixed camera cuts. A 4-minute seede
 som, save isolado copiado de `logs/save_backup_postboss` (`--seed` troca) e, ao fechar a janela do jogo, imprime o resumo da
 sessao e guarda o save em `logs/save_backup_play_<MMDD_HHMM>` (`--save-as` escolhe o nome; nunca sobrescreve).
 
+**Audio por canal:** `vh.py audio <wav>` procura cliques isolados por canal no WAV do mix do APU (`RECOMP_AUDIO_WAV`, perfil
+`audio`) e lista trechos em que UM canal estala e o outro esta limpo. E uma pista, nao um veredito: um efeito ruidoso
+panoramizado de um lado so tem a mesma assinatura.
+
 ## What this does NOT prove
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.
