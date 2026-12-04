@@ -1,0 +1,58 @@
+id = "boot-menu"
+description = "cold boot with a fresh save: logos -> intro movie -> title menu, no input beyond skipping the movie"
+profile = "dev"
+duration_s = 110
+stall_secs = 90
+# Start skips the intro movie (~50-100 s). Times count from the first pad report the title asks for.
+pad = "30000:start"
+mute = true
+screenshots_at_s = [60, 100]
+
+[[milestone]]
+name = "window"
+regex = "\\[FBWIN\\] framebuffer window open"
+
+[[milestone]]
+name = "first-frames"
+regex = "\\[D3D11\\] [0-9.]+ fps"
+
+[[milestone]]
+name = "title-menu"
+# Observed in the first real run: after Start skips the intro movie the title opens this bank and the
+# screenshots show the menu. The log has no explicit "menu reached" line, so this is a proxy.
+regex = "(?i)\\[FILE\\] d:\\\\data\\\\sounds\\\\xcn0_6\\.xib"
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_wild_icall"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "unimpl_known"
+[[check]]
+id = "failed_opens_known"
+[[check]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+[[check]]
+id = "min_fps_samples"
+value = 3
+[[check]]
+id = "fps_median_min"
+value = 30
+[[check]]
+id = "milestone"
+name = "first-frames"
+[[check]]
+id = "milestone"
+name = "title-menu"
+[[check]]
+id = "screenshot_not_black"

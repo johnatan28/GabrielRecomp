@@ -1,0 +1,40 @@
+id = "VH-002"
+title = "Music bank reopened ~19x/s after the Hyde fight (stutter, fps drop)"
+status = "fix-unverified"
+area = "audio"
+reported = "2026-11-30"
+reported_by = "johnatan (first playthrough)"
+needs_human = false
+
+symptom = """
+After Hyde died: stutter and fps drop. last-run.log of that session: flips stayed at 60 fps (so not the
+renderer) while d:\\data\\sounds\\xmu0_6.xib was opened 2236 times (~19/s), all succeeding, until the game
+closed: the music system retried a start in a loop.
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'First human playthrough' (2236 opens of xmu0_6.xib)",
+  "logs/save_backup_postboss: the user's save right after the fight (seed of the repro scenario)",
+]
+
+hypothesis = "HYPOTHESIS: downstream of the USB-model memory corruption (VH-007) that damaged sound-library state; the loop has not been seen since, but nobody replayed past the boss on the fixed exe."
+
+repro_scenario = ""
+# Scenario to use once the gap below is closed: continue-save
+repro_gap = "Needs the state AFTER Hyde dies. continue-save loads the checkpoint at the START of the Hyde fight (verified by screenshots in run 261204-034257-continue-save-try2) and the monkey play does not kill him. Add a scenario that wins the fight (or a save taken after it) before this can be verified."
+
+[[detector]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+
+[[detector]]
+id = "fps_no_stall"
+below = 20
+min_seconds = 20
+
+[[history]]
+at = "2026-12-04T00:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "suspected consequence of VH-007, fixed in 1dc1bfe; harness seeded from the post-boss save to verify"

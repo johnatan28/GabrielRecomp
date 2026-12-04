@@ -1,0 +1,26 @@
+id = "VH-006"
+title = "Flickering shadows in mission 1"
+status = "open"
+area = "gpu"
+reported = "2026-11-30"
+reported_by = "johnatan"
+needs_human = true
+
+symptom = """
+Shadows flicker in mission 1 (Vaseria Village). Not reproduced in captures. Possible link: a 126x126
+shadow-map pass being the last drawn target and getting presented; the exe now presents the last
+screen-sized target and counts the other case as `offscreen-last flips` on the fps line.
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'Vertex programs on the GPU' (present the last screen-sized target)",
+]
+
+hypothesis = "HYPOTHESIS: if `offscreen-last flips` stays 0 over a long mission-1 run, the wrong-target-presented theory is ruled out and the flicker is elsewhere (shadow-map precision, texture hash/epoch, async readback lag)."
+
+repro_scenario = ""
+# Scenario to use once the gap below is closed: continue-save
+repro_gap = "Mission 1 (Vaseria Village) is not reachable yet: continue-save starts in Notre Dame at the Hyde fight. Needs a save that loads into mission 1."
+
+[[detector]]
+id = "no_offscreen_present"

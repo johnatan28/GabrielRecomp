@@ -1,0 +1,72 @@
+# Environment profiles for harness runs. The child process gets ONLY these (plus a small host
+# allowlist, see runner.HOST_ENV_KEEP), so a run is reproducible from its manifest.
+# Changing a profile changes what every scenario measures: treat edits as a reviewed change.
+
+[profiles.dev]
+description = "scripts/run-dev.bat: the bring-up flags that reach gameplay (guest lock + contig fix on)"
+[profiles.dev.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+
+[profiles.player]
+description = "no switches at all: what a double-click on the exe does (the exe applies its own defaults)"
+[profiles.player.env]
+
+[profiles.perf]
+description = "dev + uncapped vblank (RECOMP_VBLANK_HZ=240): renderer throughput, NOT game timing"
+[profiles.perf.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_VBLANK_HZ = "240"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+
+[profiles.audio]
+description = "dev + APU voice/volume/file tracing and a WAV of the final mix (see references/xbox-playtest-triage.md)"
+[profiles.audio.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+RECOMP_APU_TRACE = "1"
+RECOMP_APU_VOICE_LOG = "1"
+RECOMP_AUDIO_HOST = "1"
+
+[profiles.hang]
+description = "dev + hang watchdog (guest stack dump + exit 3 after N seconds); set RECOMP_WATCHDOG_SECS in the scenario"
+[profiles.hang.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+RECOMP_WATCHDOG_SECS = "300"

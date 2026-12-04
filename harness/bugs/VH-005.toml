@@ -1,0 +1,21 @@
+id = "VH-005"
+title = "Background audio crackle in mission 1"
+status = "open"
+area = "audio"
+reported = "2026-11-30"
+reported_by = "johnatan"
+needs_human = true
+
+symptom = """
+Crackle in the background audio in mission 1. NOT reproduced: the APU's own output WAV
+(RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved.
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'Vertex programs on the GPU' - Open items",
+]
+
+hypothesis = "HYPOTHESIS (unproven): the crackle is added after the APU mix (XAudio2 buffer sizing/underruns on the host) or only appears under load; the WAV path would not show it."
+
+# Needs a scenario in mission 1 with profile "audio" and a human ear on the result.
+repro_scenario = ""

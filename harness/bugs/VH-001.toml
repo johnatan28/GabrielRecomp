@@ -1,0 +1,25 @@
+id = "VH-001"
+title = "No music in the prologue (title menu / Notre Dame)"
+status = "open"
+area = "audio"
+reported = "2026-11-30"
+reported_by = "johnatan (first playthrough)"
+needs_human = true
+
+symptom = """
+No music at any point in the first playthrough (prologue to the Hyde fight). The later
+RECOMP_APU_VOICE_LOG trace shows that in MISSION 1 the music voice (stereo ADPCM ring, v74, refilled
+from xmu0_6.xib in 108 KB reads) does start and play, so the "never started" part is narrowed to the
+menu/prologue path. Not yet re-checked after the corruption fix (VH-007).
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'First human playthrough' and 'Second playthrough' sections",
+  "references/xbox-playtest-triage.md in the console-static-recomp skill (voice log / file trace recipe)",
+]
+
+hypothesis = "HYPOTHESIS (unproven): the prologue's music start path fails (stream slot / async read completion) before the sound library is healthy; VH-007 corrupted its free() pointer in every boot until 2026-11-30."
+
+# No scripted repro yet: needs a scenario that plays the prologue and a detector that reads the APU voice log
+# (run with profile "audio": RECOMP_APU_VOICE_LOG=1, RECOMP_FILE_TRACE=xm).
+repro_scenario = ""

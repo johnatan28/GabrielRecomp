@@ -1,0 +1,64 @@
+id = "continue-save"
+description = "Continue from the saved checkpoint (isolated copy of logs/save_backup_postboss: loads the START of the Hyde fight) and play with a deterministic monkey script"
+profile = "dev"
+duration_s = 200
+stall_secs = 90
+# Seed: a copy of the user's save (logs/save_backup_postboss, git-ignored). Despite the name, Continue loads the
+# checkpoint at the START of the Hyde fight in Notre Dame (seen in the run's screenshots), not the state after it.
+# The harness copies it into the run's own RECOMP_SAVE_DIR; the real save is never touched.
+# First real attempt (run 261204-033603-continue-postboss-try1): "Continue" loads the Notre Dame checkpoint
+# (gameplay bank xam15_30.xib), and any extra Start press PAUSES the game for the rest of the run.
+save_seed = "logs/save_backup_postboss"
+# One Start: skips the intro movie and picks the highlighted "Continue".
+pad = "30000:start"
+# After the load, generated play: stick movement + attacks, never Start/Back (see vhlib/pad.py).
+pad_monkey = { seed = 7, from_s = 50, to_s = 190, step_ms = 700 }
+mute = true
+screenshots_at_s = [45, 70, 100, 130, 160, 190]
+
+[[milestone]]
+name = "window"
+regex = "\\[FBWIN\\] framebuffer window open"
+
+[[milestone]]
+name = "checkpoint-loaded"
+# the save's slots are opened when Continue is chosen
+regex = "(?i)\\[FILE\\] u:\\\\12e19e909c1f\\\\savedata0"
+
+[[milestone]]
+name = "gameplay"
+# Notre Dame (M00) gameplay music bank; opened when the level starts
+regex = "(?i)\\[FILE\\] d:\\\\data\\\\sounds\\\\xam15_30\\.xib"
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_wild_icall"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "unimpl_known"
+[[check]]
+id = "failed_opens_known"
+[[check]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+[[check]]
+id = "fps_no_stall"
+below = 20
+min_seconds = 20
+[[check]]
+id = "milestone"
+name = "checkpoint-loaded"
+[[check]]
+id = "milestone"
+name = "gameplay"
+[[check]]
+id = "screenshot_not_black"

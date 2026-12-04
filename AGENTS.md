@@ -40,6 +40,24 @@ Log every boot in `context/03-boot-notes.md`.
 - The analysis JSON must be named `<xbe stem>_analysis.json` beside the XBE.
 - Outputs land in the toolkit's `tools/<step>/output/`; record the numbers in `context/`.
 
+## 3b. Bug-work harness (`harness/`, read `harness/README.md`)
+
+Work on bugs through the harness instead of ad-hoc boots; it is the source of "reproduced / fixed / verified":
+
+```bash
+py -3 harness/vh.py status                       # exe stale vs src/? game already running?
+py -3 harness/vh.py triage logs/last-run.log     # what is wrong in a playtest log (add --save NAME to keep it)
+py -3 harness/vh.py bug list                     # registry: harness/bugs/VH-NNN.toml
+py -3 harness/vh.py bug verify VH-007            # repro scenario + detectors on the real exe -> run id
+py -3 harness/vh.py run boot-menu | continue-save
+py -3 -m unittest discover -s harness/tests      # the harness's own tests
+```
+
+Rules: never say "fixed"/"verified" without a run id (`bug status ... verified --run <id>` enforces a COMPLETED real run of that bug's
+detectors); BLOCKED/PARTIAL are not passes; a visual/audio bug also needs a human's word (`needs_human`). The harness never
+touches your real save, kills only the process it started, and refuses to run while another `GabrielRecomp.exe` is alive.
+Evidence lands in `logs/harness/` (git-ignored). Files under `harness/` are tooling: no game data, no generated code.
+
 ## 4. Conventions
 
 - English for code, commits, issues and docs in the public repo.

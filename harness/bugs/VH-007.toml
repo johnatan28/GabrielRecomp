@@ -1,0 +1,38 @@
+id = "VH-007"
+title = "Guest memory corruption: USB model overwrote .data (free() pointer -> 0xCCCCCCC0)"
+status = "fix-unverified"
+area = "kernel"
+reported = "2026-11-30"
+reported_by = "claude (hardware write watchpoint RECOMP_WATCH)"
+needs_human = false
+
+symptom = """
+`[ICALL] target 0xCCCCCCC0 is not code` in every boot log, three seconds in: the sound library's free()
+pointer [0x232798] became 0xCCCCCCC0. Crashes elsewhere moved between runs.
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'Second playthrough' - Memory corruption by the USB model (fixed)",
+  "vh.py triage over logs/*.log: every pre-fix boot reports the wild ICALL; every log from watch1.log on is clean",
+]
+
+hypothesis = "Proven by the watchpoint trace (writer in ohci.c bus_resolve) and by the fix: contiguous memory handed out from physical 0x1000 overlapped the image, the OHCI model read .text bytes as endpoint pointers and wrote through them into .data. Fix: RECOMP_CONTIG_AVOID_IMAGE=1 (default of the exe), commit 1dc1bfe."
+
+repro_scenario = "continue-save"
+# No failing control exists on the current exe: a Continue run with the old environment (no contig fix, no guest
+# lock, VH_NO_DEFAULTS=1; old memory layout confirmed in the log) was CLEAN too (run 261204-035448-neg-contig-overlap,
+# local evidence). Other toolkit changes since then may also mask it. To get a control, build the commit before
+# 1dc1bfe, run `vh.py bug verify VH-007 --exe <old exe>` (it should FAIL no_wild_icall), then verify the current exe.
+control_gap = "no failing control on the current exe; see comment above"
+
+[[detector]]
+id = "no_wild_icall"
+
+[[detector]]
+id = "no_crash"
+
+[[history]]
+at = "2026-12-04T00:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "fixed in 1dc1bfe (RECOMP_CONTIG_AVOID_IMAGE); registry created afterwards, so this transition is retroactive"

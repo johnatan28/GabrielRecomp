@@ -1,0 +1,39 @@
+id = "VH-003"
+title = "Crash ~20 s after the Hyde fight (wild pointers, KeBugCheck 0x0A x6)"
+status = "fix-unverified"
+area = "kernel"
+reported = "2026-11-30"
+reported_by = "johnatan (first and second playthrough)"
+needs_human = false
+
+symptom = """
+About 20 s after the boss: KeBugCheck(0x0A) x6 (the bridge logs and returns), then an access violation in
+sub_000FE1E3+0x3041 reading a wild pointer (0xBE5C698A), game closed. A second crash hit sub_00095C00.
+Wild [ICALL] targets 2 / 0xA / heap pointers appeared in those logs.
+"""
+
+evidence = [
+  "context/03-boot-notes.md: 'First human playthrough' and 'Second playthrough: the crash after Hyde'",
+  "crash sites move between runs: corruption signature, not a lifting bug at the crash site",
+]
+
+hypothesis = "HYPOTHESIS consistent with the evidence: the same corruption as VH-007 (USB model writing into .data) hit other globals; not re-verified past Hyde on the fixed exe."
+
+repro_scenario = ""
+# Scenario to use once the gap below is closed: continue-save
+repro_gap = "Same gap as VH-002: the crash happened ~20 s after the boss died; continue-save never gets there."
+
+[[detector]]
+id = "no_crash"
+
+[[detector]]
+id = "no_bugcheck"
+
+[[detector]]
+id = "no_wild_icall"
+
+[[history]]
+at = "2026-12-04T00:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "USB contig/image overlap fixed in 1dc1bfe (RECOMP_CONTIG_AVOID_IMAGE); needs a replay past the boss"

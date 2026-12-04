@@ -1,0 +1,131 @@
+# harness/ - bug-work harness for GabrielRecomp
+
+Turns "play, look at a log, guess" into: **reproduce -> measure -> judge -> record evidence**, with the
+judging done by code (deterministic checks), not by whoever ran the game. Stdlib Python only
+(`py -3`, tomllib needs >= 3.11; Pillow is optional, used for screenshot checks).
+
+It covers the *bug loop*. Re-running the recompilation pipeline (parse -> disasm -> lift -> build) from
+scratch is a different job, done by the separate `recomp-engine` project; this harness starts from a built exe.
+
+## Daily loop
+
+```bash
+py -3 harness/vh.py status                      # is the exe stale vs src/? is a game already running? toolkit pin?
+py -3 harness/vh.py triage logs/last-run.log    # a playtest just ended: what is in that log (5 s)
+py -3 harness/vh.py triage logs/last-run.log --save stutter-after-boss   # also keep a copy (last-run.log is overwritten)
+py -3 harness/vh.py bug list                    # what is open, what is only "fix-unverified"
+py -3 harness/vh.py bug verify VH-003           # run the bug's scenario with its detectors on the real exe
+py -3 harness/vh.py run continue-save           # any scenario; evidence in logs/harness/runs/<id>/
+py -3 harness/vh.py compare <runA> <runB>       # before/after a change (run ids, logs or facts.json)
+py -3 -m unittest discover -s harness/tests     # the harness's own tests (~1 min)
+py -3 harness/mutation_check.py                 # every mutant of the gates must be DETECTED
+```
+
+Exit codes of `run`/`bug verify`: 0 COMPLETED(_WITH_WARNINGS), 2 FAILED, 3 BLOCKED/PARTIAL/NOT_VERIFIED, 130 cancelled.
+
+## What a run does
+
+1. Validates the scenario contract (all problems reported at once) and refuses to start if
+   `GabrielRecomp.exe` is already running (a playtest of yours) or the process table can't be read.
+2. Gives the game its **own save dir** (`RECOMP_SAVE_DIR=<run>/save`, optionally seeded with a *copy* of a
+   checkpoint). Your real save is never touched.
+3. Starts the exe with a **scrubbed environment**: only the profile's `RECOMP_*`/`VH_*` variables plus a small host
+   allowlist. A `RECOMP_X` left in your shell cannot leak into a run.
+4. Feeds input through the toolkit's `RECOMP_PAD_SCRIPT` (explicit steps + an optional seeded "monkey" generator that never
+   presses Start/Back), takes screenshots at fixed times, watches the log for a stall, stops it at `duration_s`.
+   Only its own process tree is killed (`taskkill /PID <pid> /T /F`), never by image name.
+5. **Re-reads the log from disk**, parses facts, evaluates the checks, writes the evidence:
+
+```
+logs/harness/runs/<yymmdd-hhmmss>-<scenario>[-tag]/   (git-ignored)
+  run.log  facts.json  result.json  run_manifest.json  summary.md  pad.txt  shots/  save/
+logs/harness/ledger.jsonl      one line per run
+logs/harness/playtests/        triage --save copies of human playtests
+```
+
+`run_manifest.json` is written on every exit path (blocked, invalid, crash, cancel): commit + dirty flag, toolkit commit,
+exe size/mtime/staleness, scenario sha256, effective env (portable, no machine paths), pad sha256, ended-by, exit code,
+level (`L2` = real exe, `L0` = fake in tests).
+
+## Verdicts
+
+`COMPLETED`, `COMPLETED_WITH_WARNINGS`, `PARTIAL`, `BLOCKED`, `FAILED`, `NOT_VERIFIED`, `CANCELLED`.
+Precedence: CANCELLED > FAILED > BLOCKED > PARTIAL > NOT_VERIFIED > COMPLETED_WITH_WARNINGS > COMPLETED.
+
+- **FAILED**: something was measured and is wrong (crash, wild indirect call, open loop, fps floor, ...).
+- **BLOCKED**: it could not be measured (no fps lines, no screenshots, empty log). *Unknown is never healthy.*
+- **PARTIAL**: a milestone the scenario expects (e.g. "gameplay reached") never happened. Not a pass, not a failure.
+- Visual correctness is always `PENDING_HUMAN` in the manifest: automatic checks cover only objective things
+  (not black, edge row vs its neighbour). Look at `shots/`.
+
+## Checks (harness/vhlib/checks.py)
+
+| id | fails / blocks when |
+|---|---|
+| `no_crash` | a `[CRASH]` block (access violation / stack overflow) |
+| `no_bugcheck` (`allow=[...]`) | any `KeBugCheck(Ex)` call - the bridge logs and *returns*, so the title runs on |
+| `no_wild_icall` (`max`) | `[ICALL] target ... is not code`: a function pointer/global was overwritten -> hunt the corruption |
+| `no_hang` | `[WATCHDOG]` fired, or the log stopped growing (harness-detected) |
+| `survives_duration` | the process exited by itself before `duration_s` (a clean exit 0 still fails) |
+| `window_opened` | no framebuffer window |
+| `fps_median_min`, `fps_p10_min`, `min_fps_samples` | below the value / too few `[D3D11] N fps` lines; BLOCKED with none |
+| `fps_no_stall` (`below`, `min_seconds`) | fps under `below` for that long (the "stutter after the boss") |
+| `fps_regression` (`max_drop_pct`) | median below the committed baseline (`vh.py baseline set <run>`); BLOCKED w/o baseline |
+| `max_opens_per_file` (`value`, `ignore`) | one file opened more than `value` times: a subsystem retry loop |
+| `unimpl_known` (`known`) | `RECOMP_UNIMPL` reached at a site outside the known benign list |
+| `failed_opens_known` | failed file opens outside the known fresh-save set (WARN, or FAIL with `severity="fail"`) |
+| `max_underruns` | SDL2 underruns / host starves (WARN by default) |
+| `gpu_unhandled_max` | too many distinct unhandled NV2A methods |
+| `no_offscreen_present` | `offscreen-last flips` > 0 (a shadow/reflection pass was presented) |
+| `milestone` (`name`) | NOT_REACHED if the scenario's `[[milestone]]` regex never matched |
+| `screenshot_not_black`, `screenshot_edge_clean` | black frames / frame-edge row differs from its neighbour (heuristic) |
+
+Adding a check: write `c_<name>(facts, params, ctx)` returning `_r(state, detail)`, register it in `CHECKS`, add a
+positive test, a negative test and (if it protects a decision) a mutant in `mutation_check.py`.
+
+## Scenarios, profiles, bugs
+
+- `scenarios/*.toml`: `duration_s`, `profile`, `pad`, `pad_monkey`, `save_seed`, `mute`, `screenshots_at_s`,
+  `[[milestone]]` (name + log regex), `[[check]]`. Validated before running. Current: `boot-menu` (cold boot to the title
+  menu, fresh save), `continue-save` (Continue from the saved checkpoint = start of the Hyde fight, then 190 s of monkey play; reaches the
+  title -> level sound transition, so it exercises the code path where VH-007 used to show up).
+- `profiles.toml`: env sets. `dev` = `scripts/run-dev.bat`; `player` = no switches (what a double-click does); `perf`, `audio`, `hang`.
+  Changing a profile changes what every scenario measures.
+- `bugs/VH-NNN.toml`: symptom, evidence, hypothesis (labelled as such), `repro_scenario`, `[[detector]]` checks.
+  `vh.py bug verify ID` runs the repro with the detectors added. Status changes are gated by evidence:
+  `verified` needs a **COMPLETED, L2 run made by `bug verify` of that bug** *and* a **control**: an older FAILED run of the
+  same scenario (`--control <run id>`, the bug reproducing before the fix), or an explicit `--no-control --reason "..."`,
+  because a clean run proves nothing if the scenario would also be clean without the fix. Perceptual bugs
+  (`needs_human = true`) also need `--reason` saying who looked/listened; reopening needs a FAILED run;
+  `fix-unverified`/`wontfix` need a reason. A bug whose scenario cannot reach the broken state carries a `repro_gap`
+  and `bug verify` refuses to run it.
+  Every transition is appended to the file as `[[history]]`.
+
+## What this does NOT prove
+
+- A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.
+  A bug with no detector (VH-001 music, VH-005 crackle) can only be closed by a human.
+- VH-007 has no failing control today: the old environment (no contig fix, no guest lock) booted and played clean on the
+  current exe too (run 261204-035448-neg-contig-overlap; the old memory layout was confirmed in its log). So the
+  `no_wild_icall` detector is validated only against the historical logs (every pre-fix boot flags it, every log from
+  `watch1.log` on is clean; VH-007.toml), not by re-introducing the bug.
+  `continue-save` loads the *start* of the Hyde fight, so bugs that happen after Hyde dies (VH-002, VH-003) or in
+  mission 1 (VH-006) carry a `repro_gap` instead of a false repro.
+- Monkey play is deterministic in its *inputs*; game state still depends on load timing, so two runs can differ.
+- The edge-line and black-frame checks are heuristics. Gameplay milestones come from log proxies (a music bank opened),
+  documented in each scenario.
+- It never fetches game data, never commits, and never touches `src/`, `tools/` or the toolkit (clean-room rules in AGENTS.md).
+
+## Layout
+
+```
+vh.py                CLI
+vhlib/logparse.py    log -> facts (pure, fixture-tested against the real emitter formats)
+vhlib/checks.py      facts + ctx -> check results -> verdict (independent of the runner)
+vhlib/runner.py      contract validation, isolation, process control, evidence
+vhlib/pad.py         RECOMP_PAD_SCRIPT builder + seeded monkey generator
+vhlib/bugs.py        registry + evidence-gated status changes
+vhlib/status.py      status / logs inventory (read-only)
+tests/               unittest; fake_game.py is a real child process printing real log formats
+mutation_check.py    mutants of the gates on a temp copy; all must be DETECTED
+```
