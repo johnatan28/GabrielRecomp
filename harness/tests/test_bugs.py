@@ -153,7 +153,7 @@ class CommittedContent(unittest.TestCase):
             for k in p.get("env", {}):
                 self.assertRegex(k, r"^(RECOMP_|VH_)[A-Z0-9_]+$", name)
                 self.assertNotEqual(k, "RECOMP_SAVE_DIR", name)
-            self.assertTrue(re.match(r"^[a-z]+$", name))
+            self.assertTrue(re.match(r"^[a-z][a-z0-9]*$", name))
 
 
 if __name__ == "__main__":
