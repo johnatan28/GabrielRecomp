@@ -1,0 +1,20 @@
+id = "VH-010"
+title = "Some items after the boss look too dark (menu / HUD)"
+status = "open"
+area = "gpu"
+reported = "2026-12-04"
+reported_by = "johnatan"
+needs_human = true
+
+symptom = """
+After the boss, the menu is apparently normal, but some items look too dark. The screenshots that showed it were lost (Hermes closed
+by accident), so this is unconfirmed and has no evidence yet.
+"""
+
+evidence = [
+]
+
+hypothesis = "HYPOTHESIS (unproven): a texture format / combiner path (alpha, gamma, or a P8/palette texture) rendering darker than hardware."
+
+repro_scenario = ""
+repro_gap = "Needs the screenshot back: open the menu from the save logs/save_backup_play_1204_1907 (`vh.py play`), screenshot it, say which items."

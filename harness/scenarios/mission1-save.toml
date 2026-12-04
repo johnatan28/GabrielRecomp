@@ -1,0 +1,66 @@
+id = "mission1-save"
+description = "Continue from a save made in the mission 1 village (isolated copy of logs/save_backup_play_1204_1907, saved by johnatan) and play with a deterministic monkey script. Home of the shadow-flicker and mission-1 audio checks"
+profile = "dev"
+duration_s = 200
+stall_secs = 90
+# Seed: johnatan's in-game save from the session of 2026-12-04 19:07 (git-ignored). Continue loads the village at the start of
+# mission 1 (snow, Van Helsing in the street; screenshot of session chk). The harness copies it into the run's own RECOMP_SAVE_DIR.
+save_seed = "logs/save_backup_play_1204_1907"
+# One Start: skips the intro movie and picks the highlighted "Continue".
+pad = "30000:start"
+# After the load, generated play: stick movement + attacks, never Start/Back (see vhlib/pad.py).
+pad_monkey = { seed = 7, from_s = 50, to_s = 190, step_ms = 700 }
+mute = true
+screenshots_at_s = [45, 70, 100, 130, 160, 190]
+
+[[milestone]]
+name = "window"
+regex = "\\[FBWIN\\] framebuffer window open"
+
+[[milestone]]
+name = "checkpoint-loaded"
+# the save's slots are opened when Continue is chosen
+regex = "(?i)\\[FILE\\] u:\\\\12e19e909c1f\\\\savedata0"
+
+[[milestone]]
+name = "mission1-level"
+# TOML literal string: no escaping, the regex is exactly what is between the quotes
+regex = '(?i)\[FILE\] d:\\data\\m01\\'
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_wild_icall"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "unimpl_known"
+[[check]]
+id = "failed_opens_known"
+[[check]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+[[check]]
+id = "fps_no_stall"
+below = 20
+min_seconds = 20
+[[check]]
+id = "milestone"
+name = "checkpoint-loaded"
+[[check]]
+id = "milestone"
+name = "mission1-level"
+[[check]]
+id = "no_offscreen_present"
+[[check]]
+id = "max_underruns"
+value = 10
+[[check]]
+id = "screenshot_not_black"

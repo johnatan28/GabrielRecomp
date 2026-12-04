@@ -9,6 +9,9 @@ needs_human = true
 symptom = """
 Crackle in the background audio. Report 2026-12-04 (johnatan, playing the current build): in ONE ear the sound is normal and in
 the other it clicks ("tete, tete, tete") under the background sound/music, which also stutters. Earlier report: mission 1.
+Worse in: the end of the Hyde fight cutscene on the church roof (Hyde throws Van Helsing through the church: the cutscene
+stutters AND the audio crackles a lot, right ear only), the train scene (right-ear stutter "horrible"), and mission 2 gameplay
+(right ear stutters almost without pause).
 Earlier note said the APU's own output WAV (RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved: that
 checked level/dropouts only, not per channel (see lead below).
 """
@@ -19,6 +22,8 @@ evidence = [
 
 hypothesis = "HYPOTHESIS (unproven): a one-channel defect points at the mix/voice for that channel, not at host underruns (those hit both ears). LEAD: `vh.py audio logs/wav_lk.wav` (and tr2/wav_nolk, captures of 2026-11-30) finds the RIGHT channel noisy and the left clean at 90-98 s of the run: 1458 isolated clicks on R vs ~0 on L, same moment in three runs, independent of the guest lock. NOT yet matched to a voice/file, so it may still be a legit hard-panned noisy effect: use RECOMP_APU_VOICE_LOG / RECOMP_APU_SOLO at ~90 s."
 
+# Session p1204_1907 (24 min, Hyde fight -> mission 1) had only 3 [XA2] underrun lines in total, so host underruns do not explain
+# a near-constant right-ear crackle: it fits the mix lead above better.
 # Next: re-capture the WAV with the CURRENT exe (profile "audio"), run `vh.py audio` on it, identify the voice at the flagged stretch.
 # Needs a human ear on the result to close.
 repro_scenario = ""

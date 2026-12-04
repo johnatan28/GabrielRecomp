@@ -13,6 +13,7 @@ Wild [ICALL] targets 2 / 0xA / heap pointers appeared in those logs.
 """
 
 evidence = [
+  "SUPPORTING (not a verification, human session): logs/harness/sessions/p1204_1907, 24 min on the current exe through the Hyde fight and into mission 1: no [CRASH], no KeBugCheck, no wild ICALL (vh.py triage clean). The reported crash was ~20 s after the boss died; this session crossed that point",
   "context/03-boot-notes.md: 'First human playthrough' and 'Second playthrough: the crash after Hyde'",
   "crash sites move between runs: corruption signature, not a lifting bug at the crash site",
 ]

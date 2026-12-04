@@ -1,0 +1,21 @@
+id = "VH-008"
+title = "Cutscene stutter (end of the Hyde fight on the church roof; train scene)"
+status = "open"
+area = "perf"
+reported = "2026-12-04"
+reported_by = "johnatan"
+needs_human = false
+
+symptom = """
+Cutscenes stutter. Worst: the last cutscene of the Hyde fight, on top of the church, when Hyde throws Van Helsing through the
+church (stutters, with heavy right-ear audio crackle, see VH-005). The train scene is also bad. The game otherwise "runs very well".
+"""
+
+evidence = [
+  "session p1204_1907 (24 min, 146 fps samples): median 59.9, p10 58.25, min 47.5. All 13 samples under 57 fps are AFTER mission 1 opened (log line 6064): samples 95-97 (47.5/48.4/56.7), 106-108, 127-132, each with 18k-50k vertex-shader draws per 10 s. The church-roof cutscene is in the part with NO sample under 57 fps, so what he saw there is a hitch, not a low average",
+]
+
+hypothesis = "HYPOTHESIS (unproven): (a) the stutter in the church cutscene is frame-pacing hitches that a 10 s average hides; (b) the 47-56 fps stretches in mission 1/2 are the vertex-shader path (vsh draws) or texture uploads. The fps line has no per-frame max/hitch counter, so neither can be told apart today."
+
+repro_scenario = ""
+repro_gap = "Needs (1) a frame-time hitch counter on the fps line (frames over 25 ms and the longest frame per 10 s sample; src/gpu/d3d11_backend.c, which has uncommitted edits of the user, so not touched yet) and (2) a way to reach the church-roof cutscene: a save just before it (play from the Hyde fight start with `vh.py play`, save at the church)."

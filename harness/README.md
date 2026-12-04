@@ -117,6 +117,9 @@ sessao e guarda o save em `logs/save_backup_play_<MMDD_HHMM>` (`--save-as` escol
 `audio`) e lista trechos em que UM canal estala e o outro esta limpo. E uma pista, nao um veredito: um efeito ruidoso
 panoramizado de um lado so tem a mesma assinatura.
 
+**Escala interna:** perfis `hd2`/`hd3` (`VH_SCALE` 2/3). `vh.py play --profile hd2` joga em 2x; atalho "Van Helsing - Jogar 2x HD".
+Cenario `mission1-save` (vila da missao 1, seed = save do johnatan de 2026-12-04) e a base dos checks de sombra/audio da missao 1.
+
 ## What this does NOT prove
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.

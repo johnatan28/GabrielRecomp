@@ -83,3 +83,37 @@ RECOMP_USB = "1"
 RECOMP_ASYNC_IO = "1"
 RECOMP_FB_WINDOW = "1"
 RECOMP_KEYBOARD = "1"
+
+[profiles.hd2]
+description = "dev + VH_SCALE=2 (internal resolution 1280x960); for comparing shadow/texture sharpness and fps cost"
+[profiles.hd2.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+VH_SCALE = "2"
+
+
+[profiles.hd3]
+description = "dev + VH_SCALE=3 (internal resolution 1920x1440); for comparing shadow/texture sharpness and fps cost"
+[profiles.hd3.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+VH_SCALE = "3"
+

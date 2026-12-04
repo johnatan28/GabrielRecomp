@@ -13,6 +13,7 @@ closed: the music system retried a start in a loop.
 """
 
 evidence = [
+  "SUPPORTING (not a verification, human session): logs/harness/sessions/p1204_1907, 24 min on the current exe through the Hyde fight, past the boss and into mission 1: music bank xmu0_6.xib opened 12x total (no loop), no file over 400 opens, median 59.9 fps. Detectors all clean on that log (vh.py triage). The gate still wants a harness run with a control, and a save from right after Hyde dies",
   "context/03-boot-notes.md: 'First human playthrough' (2236 opens of xmu0_6.xib)",
   "logs/save_backup_postboss: the user's save right after the fight (seed of the repro scenario)",
 ]

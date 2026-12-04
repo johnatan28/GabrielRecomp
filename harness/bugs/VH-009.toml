@@ -1,0 +1,20 @@
+id = "VH-009"
+title = "Overall sound quality worse than the original console"
+status = "open"
+area = "audio"
+reported = "2026-12-04"
+reported_by = "johnatan"
+needs_human = true
+
+symptom = """
+"The sound quality of the game seems inferior" (no further detail yet: tinny, dry, low bit rate, missing effects are all possible).
+"""
+
+evidence = [
+  "boot log of every run: '[APU] DSP GP/EP initialized (STUBBED - passthrough mode)' -> the DSP that real Xbox games use for reverb / effects / filters does nothing",
+]
+
+hypothesis = "HYPOTHESIS (unproven): the DSP being a passthrough stub (no reverb/effects), plus possible resampling or ADPCM decode precision, makes the mix drier and thinner than hardware. Also possibly the same defect as the right-channel noise lead in VH-005."
+
+repro_scenario = ""
+# Needs a human A/B description first (what sounds worse), then a WAV (profile audio) to inspect spectrum/level per sound.

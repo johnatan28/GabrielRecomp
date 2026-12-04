@@ -1,5 +1,5 @@
 id = "VH-001"
-title = "No music in the prologue (title menu / Notre Dame)"
+title = "No music anywhere (only ambience): prologue, Notre Dame, mission 2"
 status = "open"
 area = "audio"
 reported = "2026-11-30"
@@ -11,6 +11,11 @@ No music at any point in the first playthrough (prologue to the Hyde fight). The
 RECOMP_APU_VOICE_LOG trace shows that in MISSION 1 the music voice (stereo ADPCM ring, v74, refilled
 from xmu0_6.xib in 108 KB reads) does start and play, so the "never started" part is narrowed to the
 menu/prologue path. Not yet re-checked after the corruption fix (VH-007).
+
+Report 2026-12-04 (johnatan, current build, full session from the intro through the Hyde fight into mission 1/2): "I never heard
+music at any moment, the game only has ambient sound". The session log (logs/harness/sessions/p1204_1907) shows the game DID
+open music banks: xmu0_6.xib 12x and xmu7_12.xib 1x (no open loop), so music is requested; whether a music voice plays and where
+it goes is not known. Contradicts the earlier note that mission 1 music plays (that came from the voice log, not from a human ear).
 """
 
 evidence = [
