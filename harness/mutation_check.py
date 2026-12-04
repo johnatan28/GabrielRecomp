@@ -86,6 +86,7 @@ def run_mutant(tmp_root: Path, name: str, rel: str, old: str, new: str, module: 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only")
+    ap.add_argument("--from", dest="start", help="skip mutants before this name (resume after an interrupted run)")
     a = ap.parse_args()
     # Baseline first: the unmutated suite must pass, otherwise "DETECTED" proves nothing.
     base = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HARNESS / "tests")],
@@ -95,8 +96,10 @@ def main() -> int:
         return 2
     results = {}
     with tempfile.TemporaryDirectory() as td:
-        for name, rel, old, new, module in MUTANTS:
-            if a.only and a.only != name:
+        names = [m[0] for m in MUTANTS]
+        skip_until = names.index(a.start) if a.start else 0
+        for i, (name, rel, old, new, module) in enumerate(MUTANTS):
+            if i < skip_until or (a.only and a.only != name):
                 continue
             results[name] = run_mutant(Path(td), name, rel, old, new, module)
             print(f"{results[name]:<10} {name}", flush=True)

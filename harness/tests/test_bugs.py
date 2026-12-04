@@ -106,15 +106,17 @@ class BugRegistry(unittest.TestCase):
         bugs.set_status("VH-001", "open", self.fake_run("bad", verdict="FAILED"))
         self.assertEqual(bugs.load_bug("VH-001")["status"], "open")
 
-    def test_perceptual_bug_needs_a_human_even_with_a_clean_run(self):
-        p = self.make_bug()
-        p = Path(p["_path"])
+    def test_perceptual_bug_needs_a_human_even_with_a_clean_run_and_control(self):
+        p = Path(self.make_bug()["_path"])
         p.write_text(p.read_text().replace("needs_human = false", "needs_human = true"))
-        run = self.fake_run("good")
-        with self.assertRaises(HarnessError):
-            bugs.set_status("VH-001", "verified", run, no_control=True)
+        run = self.fake_run("good", started="2026-12-04T12:00:00")
+        ctl = self.fake_run("ctl", verdict="FAILED", started="2026-12-04T08:00:00")
+        # run and control are both valid, so the ONLY thing missing is the human's word
+        with self.assertRaises(HarnessError) as cm:
+            bugs.set_status("VH-001", "verified", run, control_dir=ctl)
+        self.assertIn("needs_human", str(cm.exception))
         bugs.set_status("VH-001", "verified", run, reason="johnatan listened, build 20a174e, no crackle",
-                        no_control=True)
+                        control_dir=ctl)
         self.assertIn("johnatan", bugs.load_bug("VH-001")["history"][-1]["reason"])
 
     def test_same_status_and_unknown_status_rejected(self):
