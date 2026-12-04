@@ -20,7 +20,7 @@ hypothesis = "HYPOTHESIS: if `offscreen-last flips` stays 0 over a long mission-
 
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
-repro_gap = "Mission 1 (Vaseria Village) is not reachable yet: continue-save starts in Notre Dame at the Hyde fight. Needs a save that loads into mission 1."
+repro_gap = "Mission 1 (Vaseria Village) is not reachable yet: continue-save starts in the Notre Dame galleries. Needs a save that loads into mission 1."
 
 [[detector]]
 id = "no_offscreen_present"

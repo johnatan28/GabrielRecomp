@@ -1,0 +1,199 @@
+"""Interactive sessions: a real game kept alive between CLI calls so a person (or an agent) can press buttons,
+look at the window and decide the next press. Used to *produce* checkpoints (saves) that scenarios then replay.
+
+    vh.py session start NAME [--seed logs/save_backup_X] [--profile dev]
+    vh.py session press NAME lup:2000 a:200 ...      # RECOMP_PAD_LIVE lines, serialised by the toolkit (hold + 200 ms)
+    vh.py session shot NAME                          # PNG of the window -> prints the path
+    vh.py session status NAME
+    vh.py session stop NAME [--save-as save_backup_Y]
+
+Same guarantees as `run`: isolated RECOMP_SAVE_DIR (optionally seeded with a COPY), scrubbed environment, refuses to
+start while another GabrielRecomp.exe runs, kills only its own process tree. A session never grades anything: it is a
+tool for getting somewhere, not evidence (no run_manifest, no verdict).
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from . import runner
+from .common import OUT, ROOT, HarnessError, filter_env, read_json, rel, safe_id, utc_now, write_json
+from .logparse import parse_file
+
+SESSIONS = OUT / "sessions"
+PRESS = re.compile(r"^[a-z]+(\+[a-z]+)*(:\d{1,5})?$")
+MAX_HOLD_MS = 60000
+
+
+def _dir(name: str) -> Path:
+    return SESSIONS / safe_id(name, "session name")
+
+
+def _state(name: str) -> dict:
+    return read_json(_dir(name) / "session.json")
+
+
+def _alive(pid: int) -> bool:
+    return pid in (runner.running_instances() or [])
+
+
+def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | None = None,
+          exe_cmd: list[str] | None = None, preflight: bool = True, sessions_dir: Path | None = None) -> dict:
+    d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
+    if d.exists():
+        raise HarnessError(f"session {name} already exists ({rel(d)}); stop it or pick another name")
+    exe = Path(exe) if exe else runner.DEFAULT_EXE
+    if not exe_cmd:
+        if not exe.exists():
+            raise HarnessError(f"exe not found: {rel(exe)}")
+        if not (ROOT / "game" / "default.xbe").exists():
+            raise HarnessError("game/default.xbe missing")
+    if preflight:
+        pids = runner.running_instances()
+        if pids is None:
+            raise HarnessError("BLOCKED_UNKNOWN: cannot read the process table")
+        if pids:
+            raise HarnessError(f"{runner.IMAGE} already running (pid {', '.join(map(str, pids))}): not touching it")
+    if profile not in runner.load_profiles():
+        raise HarnessError(f"unknown profile {profile!r}")
+    save = d / "save"
+    if len(str(save)) > runner.MAX_SAVE_DIR_LEN:
+        raise HarnessError("session save path too long for the toolkit; use a shorter session name")
+    save.mkdir(parents=True)
+    if seed:
+        sp = (ROOT / seed).resolve()
+        if ROOT not in sp.parents or not sp.is_dir():
+            d_ = d
+            shutil.rmtree(d_, ignore_errors=True)
+            raise HarnessError(f"seed {seed} must be an existing folder inside the repo")
+        shutil.copytree(sp, save / "UDATA", dirs_exist_ok=True)
+    live = d / "pad_live.txt"
+    live.write_bytes(b"")
+    env = runner.build_env({"mute": True}, profile, save)
+    env["RECOMP_PAD_LIVE"] = str(live)
+    log = open(d / "run.log", "wb")
+    proc = subprocess.Popen(exe_cmd or [str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log,
+                            stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                            | getattr(subprocess, "DETACHED_PROCESS", 0))
+    log.close()
+    st = {"name": name, "pid": proc.pid, "started_utc": utc_now().isoformat(timespec="seconds"), "seed": seed,
+          "profile": profile, "exe": rel(exe), "env": {k: v.replace(str(d), "<session>") for k, v in filter_env(env).items()},
+          "presses": 0}
+    write_json(d / "session.json", st)
+    return st
+
+
+def press(name: str, entries: list[str], sessions_dir: Path | None = None) -> int:
+    d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
+    st = read_json(d / "session.json")
+    for e in entries:
+        if not PRESS.match(e):
+            raise HarnessError(f"bad press {e!r} (want <button>[+<button>][:<hold ms>], e.g. lup:2000 or a:200)")
+        hold = int(e.split(":")[1]) if ":" in e else 0
+        if hold > MAX_HOLD_MS:
+            raise HarnessError(f"hold {hold} ms > {MAX_HOLD_MS}")
+        btn = e.split(":")[0].split("+")
+        from .pad import KNOWN
+        bad = [b for b in btn if b not in KNOWN]
+        if bad:
+            raise HarnessError(f"unknown button(s) {bad}")
+    if not _alive_pid(st["pid"]):
+        raise HarnessError(f"session {name} is not running (see `session status {name}`)")
+    with open(d / "pad_live.txt", "ab") as f:
+        for e in entries:
+            f.write((e + "\n").encode("ascii"))
+    st["presses"] += len(entries)
+    write_json(d / "session.json", st)
+    return len(entries)
+
+
+def _alive_pid(pid: int) -> bool:
+    pids = runner.running_instances()
+    return bool(pids) and pid in pids
+
+
+def restore_window() -> bool:
+    """A window started detached can open minimized (client area 0x0, nothing to capture). Restore it without
+    activating it, so the user's foreground window keeps the focus."""
+    import ctypes
+    import ctypes.wintypes as wt
+    u = ctypes.WinDLL("user32")
+    u.FindWindowA.restype = wt.HWND
+    u.FindWindowA.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    u.IsIconic.argtypes = [wt.HWND]
+    u.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+    h = u.FindWindowA(b"XboxRecompFramebuffer", None)
+    if not h:
+        return False
+    if u.IsIconic(h):
+        u.ShowWindow(h, 4)              # SW_SHOWNOACTIVATE
+        time.sleep(0.5)
+    return True
+
+
+def shot(name: str, grab=None, sessions_dir: Path | None = None) -> Path:
+    d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
+    st = read_json(d / "session.json")
+    if not _alive_pid(st["pid"]):
+        raise HarnessError(f"session {name} is not running")
+    if grab is None:
+        restore_window()
+        grab = runner._load_grab()
+    if grab is None:
+        raise HarnessError("screenshots need Pillow")
+    (d / "shots").mkdir(exist_ok=True)
+    out = d / "shots" / f"{int(time.time()) % 10_000_000:07d}.png"
+    if not grab(str(out)):
+        raise HarnessError("no game window to capture (still loading?)")
+    return out
+
+
+def status(name: str, sessions_dir: Path | None = None) -> str:
+    d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
+    st = read_json(d / "session.json")
+    alive = _alive_pid(st["pid"])
+    f = parse_file(d / "run.log")
+    L = [f"session {name}: {'RUNNING' if alive else 'NOT RUNNING'} pid {st['pid']}  presses sent {st['presses']}  "
+         f"log lines {f['lines']}"]
+    if f["fps"]:
+        L.append(f"last fps {f['fps']['last']}  (median {f['fps']['median']} over {f['fps']['count']} samples)")
+    if f["crashes"]:
+        L.append(f"CRASH at line {f['crashes'][0]['line']}: {f['crashes'][0]['text']}")
+    if f["bugchecks"]:
+        L.append(f"KeBugCheck x{len(f['bugchecks'])}")
+    if f["wild_icalls"]:
+        L.append(f"wild ICALL x{len(f['wild_icalls'])}")
+    loops = [(v, k) for k, v in f["file_opens"].items() if v >= 200]
+    if loops:
+        L.append("open loop: " + ", ".join(f"{k} x{v}" for v, k in sorted(loops, reverse=True)[:3]))
+    saves = sorted((d / "save" / "UDATA").rglob("SaveData*")) if (d / "save" / "UDATA").exists() else []
+    L.append(f"save slots on disk: {len([s for s in saves])}")
+    return "\n".join(L)
+
+
+def stop(name: str, save_as: str | None = None, sessions_dir: Path | None = None) -> str:
+    d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
+    st = read_json(d / "session.json")
+    if _alive_pid(st["pid"]):
+        runner.kill_tree(st["pid"])
+        for _ in range(40):
+            if not _alive_pid(st["pid"]):
+                break
+            time.sleep(0.25)
+    msg = f"session {name} stopped"
+    if save_as:
+        target = ROOT / "logs" / safe_id(save_as, "save name")
+        if not save_as.startswith("save_backup_"):
+            raise HarnessError("save name must start with save_backup_ (kept out of git by logs/)")
+        if target.exists():
+            raise HarnessError(f"{rel(target)} already exists; refusing to overwrite a save")
+        src = d / "save" / "UDATA"
+        if not src.is_dir():
+            raise HarnessError("session has no UDATA to save")
+        shutil.copytree(src, target)
+        msg += f"; save copied to {rel(target)}"
+    return msg

@@ -87,7 +87,7 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
 
 - `scenarios/*.toml`: `duration_s`, `profile`, `pad`, `pad_monkey`, `save_seed`, `mute`, `screenshots_at_s`,
   `[[milestone]]` (name + log regex), `[[check]]`. Validated before running. Current: `boot-menu` (cold boot to the title
-  menu, fresh save), `continue-save` (Continue from the saved checkpoint = start of the Hyde fight, then 190 s of monkey play; reaches the
+  menu, fresh save), `continue-save` (Continue from the saved checkpoint = an early Notre Dame gallery, then 190 s of monkey play; reaches the
   title -> level sound transition, so it exercises the code path where VH-007 used to show up).
 - `profiles.toml`: env sets. `dev` = `scripts/run-dev.bat`; `player` = no switches (what a double-click does); `perf`, `audio`, `hang`; `nofix` = control for VH-007 (old exe only).
   Changing a profile changes what every scenario measures.
@@ -100,6 +100,14 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
   `fix-unverified`/`wontfix` need a reason. A bug whose scenario cannot reach the broken state carries a `repro_gap`
   and `bug verify` refuses to run it.
   Every transition is appended to the file as `[[history]]`.
+
+## Sessions: playing by hand to produce a checkpoint
+
+`vh.py session start NAME --seed logs/save_backup_X` keeps a real game alive (isolated save, scrubbed env, refuses to start
+beside another game); `session press NAME lup:2000 a:200 ...` feeds `RECOMP_PAD_LIVE`; `session shot NAME` captures the window
+(restoring it if it opened minimized, without stealing focus); `session status NAME`; `session stop NAME [--save-as save_backup_Y]`
+copies the session's save to `logs/` (never overwrites). A session is a tool, not evidence: no verdict, no manifest.
+Blind play is slow: one screenshot per move, fixed camera cuts. A 4-minute seeded monkey sequence in the galleries met no enemy.
 
 ## What this does NOT prove
 

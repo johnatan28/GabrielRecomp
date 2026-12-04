@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from vhlib import bugs, checks, report, runner, status  # noqa: E402
+from vhlib import bugs, checks, report, runner, session, status  # noqa: E402
 from vhlib.common import (PLAYTESTS, ROOT, RUNS, HarnessError, git_state, read_json, safe_id,  # noqa: E402
                           utc_now, write_json)
 from vhlib.logparse import parse_file  # noqa: E402
@@ -193,6 +193,20 @@ def cmd_bug(a):
         print(f"{a.id} -> {a.status}")
 
 
+def cmd_session(a):
+    if a.sub == "start":
+        st = session.start(a.name, seed=a.seed, profile=a.profile, exe=Path(a.exe) if a.exe else None)
+        print(f"session {a.name} started, pid {st['pid']} (save isolated under logs/harness/sessions/{a.name}/save)")
+    elif a.sub == "press":
+        print(f"queued {session.press(a.name, a.buttons)} press(es)")
+    elif a.sub == "shot":
+        print(session.shot(a.name))
+    elif a.sub == "status":
+        print(session.status(a.name))
+    elif a.sub == "stop":
+        print(session.stop(a.name, a.save_as))
+
+
 def cmd_logs(_a):
     print(status.logs_report(), end="")
 
@@ -254,6 +268,22 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--control", help="run id of a FAILED run of the same scenario before the fix")
     st.add_argument("--no-control", action="store_true", help="no failing baseline exists (needs --reason)")
     bg.set_defaults(fn=cmd_bug)
+    se = sub.add_parser("session", help="keep a real game alive and drive it by hand (to produce checkpoints)")
+    ss = se.add_subparsers(dest="sub", required=True)
+    s1 = ss.add_parser("start")
+    s1.add_argument("name")
+    s1.add_argument("--seed", help="repo folder holding a save to COPY into the session's own save dir")
+    s1.add_argument("--profile", default="dev")
+    s1.add_argument("--exe")
+    s2 = ss.add_parser("press")
+    s2.add_argument("name")
+    s2.add_argument("buttons", nargs="+", help="e.g. a:200 lup:2000 start")
+    for nm in ("shot", "status"):
+        ss.add_parser(nm).add_argument("name")
+    s3 = ss.add_parser("stop")
+    s3.add_argument("name")
+    s3.add_argument("--save-as", help="copy the session's save to logs/<save_backup_NAME>")
+    se.set_defaults(fn=cmd_session)
     sub.add_parser("logs", help="inventory of logs/ (read-only)").set_defaults(fn=cmd_logs)
     return ap
 
