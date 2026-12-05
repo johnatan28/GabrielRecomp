@@ -1,6 +1,6 @@
 id = "VH-005"
 title = "Background audio crackle in mission 1"
-status = "fix-unverified"
+status = "verified"
 area = "audio"
 reported = "2026-11-30"
 reported_by = "johnatan"
@@ -20,7 +20,7 @@ evidence = [
   "context/03-boot-notes.md: 'Vertex programs on the GPU' - Open items",
 ]
 
-hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left clean, 90-98 s, in the 2026-11-30 captures) does NOT reproduce on the current exe: scenario intro-audio (intro movie played to the end, run 261205-003727) and mission1-audio (village, monkey input, run 261205-002755) both give a CLEAN final mix, 0-6 isolated clicks in 190 s and none one-sided. The old WAVs predate the memory-corruption fix, so the stretch was probably that bug. What the user still hears (right ear, village, 2x session of 2026-12-04 20:26, no [XA2] underrun lines) is therefore NOT a click-in-the-mix defect. Candidates left: (a) the stale-lap replay of a streamed ring (monitor RECOMP_APU_RING, see the mission1-audio run), which no per-sample check sees; (b) something after the mix (XAudio2 buffer drop when the voice queue is full, or the Windows device/driver); (c) only in scenes not captured yet (church-roof cutscene, train, mission 2). HRTF is not the cause: with RECOMP_APU_HRTF=0 the mix gets much WORSE (profile audionh: 5406 L and 2902 R clicks)."
+hypothesis = "Confirmed for the reproduced right-ear noise: the even/odd stereo downmix fed the noisy LFE bin only to the right channel. High-frequency imbalance in the alley checkpoint and Johnatan's playtest support the DSMIXBIN downmix fix. This does not close the separate missing-music or cutscene-stutter reports."
 
 # 2026-12-05 ROOT CAUSE of the one-ear noise (user still heard it with the 128 ms queue, 4 underruns only): the toolkit's
 # stereo mixdown (apu_dsp.c) summed even mixbins left and odd right. RECOMP_APU_BIN_STATS showed bin 3 (LFE) carries hiss
@@ -29,7 +29,7 @@ hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left 
 # the FX-send pair 11/12. Fix: RECOMP_APU_MIXDOWN=xbox (default) = DSMIXBIN layout (LFE and I3DL2 send dropped, centre
 # both at 0.707, 3D crosstalk L/R, FX sends paired from 11); =evenodd keeps the old rule. New check audio_hf_balance.
 # Control run 261205-135814-alley-audio-vh005-control (profile audioeo): FAILED, R/L 2.59. Fixed run
-# 261205-140624-alley-audio-vh005-fixed3: COMPLETED, R/L 1.05. Waiting for the user's ears (needs_human).
+# 261205-140624-alley-audio-vh005-fixed3: COMPLETED, R/L 1.05. Player confirmation recorded in history.
 # mission1-audio (village start) was balanced before the fix too (1.04): the LFE hiss is scene-dependent.
 # 2026-12-05 night, earlier lead (a second, smaller issue) for the background "tete tete" (user: sounds like the menu cursor repeating): speaker
 # starvation. [AUDIO-HOST] (toolkit) counts the silence the device really played: mission1-audio default queue (4 x 512 =
@@ -40,12 +40,21 @@ hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left 
 # at 112 s inside the title's APU ISR (sub_001E62BE+0x1FE <- 0x001E3FD0, read 0xFFFFFFBE after FE reg 0x2058 = 0xFFFF);
 # never seen in any other log. Repeats: abuf128 runs b = 3 holes (95 ms), c = 0 (cut at 189 s, no crash); abuf171 b = 0, no crash.
 # DONE: `vh.py play` (all desktop shortcuts) now uses 6 x 1024 (128 ms). Scenarios keep 43 ms so the harness still sees the
-# starvation. Status stays fix-unverified until the user says the background stutter is gone. The abuf171 crash is logged
-# but unexplained (one occurrence in 2 runs).
+# starvation. The abuf171 crash is logged but unexplained (one occurrence in 2 runs).
 # 2026-12-05: XA2 underrun totals of identical 140 s runs ranged 3..217 (see VH-008): the host audio queue starves with machine load, in step
-# with the frame hitches, so the right-ear stutter may be load/device related. Not the same as a one-channel defect, which stays unexplained.
+# with the frame hitches. This is separate from the one-channel defect above.
 # Session p1204_1907 (24 min, Hyde fight -> mission 1) had only 3 [XA2] underrun lines in total, so host underruns do not explain
 # a near-constant right-ear crackle: it fits the mix lead above better.
-# Next: re-capture the WAV with the CURRENT exe (profile "audio"), run `vh.py audio` on it, identify the voice at the flagged stretch.
-# Needs a human ear on the result to close.
 repro_scenario = "alley-audio"
+
+[[detector]]
+id = "audio_hf_balance"
+value = 1.5
+
+[[history]]
+at = "2026-12-05T15:40:36+00:00"
+from = "fix-unverified"
+to = "verified"
+run = "261205-140624-alley-audio-vh005-fixed3"
+control = "261205-135814-alley-audio-vh005-control"
+reason = "Johnatan confirmed after testing the DSMIXBIN downmix (toolkit 0dca001): 'o som parou de bugar'. Both L2 logs include audio_hf_balance: control FAIL (R/L 2.59), fixed PASS (1.05)."
