@@ -197,6 +197,23 @@ def cmd_audio(a):
     print(audio.render(audio.analyze(a.wav, a.thr)))
 
 
+def cmd_flicker_roi(a):
+    from vhlib import flicker
+
+    files = flicker.frames(Path(a.mark) / "f")
+    if not files:
+        raise HarnessError(f"no presented frame BMPs in {a.mark}")
+    try:
+        result = flicker.roi_contrast(files, tuple(a.region), tuple(a.control), a.threshold)
+    except ImportError as e:
+        raise HarnessError("flicker-roi needs Pillow") from e
+    except (OSError, ValueError) as e:
+        raise HarnessError(str(e)) from e
+    if not result["pairs"]:
+        raise HarnessError("no consecutive frame pairs in the mark")
+    print(json.dumps(result, indent=2))
+
+
 def _kv(items):
     out = {}
     for it in items or []:
@@ -308,6 +325,12 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("wav")
     au.add_argument("--thr", type=int, default=audio.DEFAULT_THR)
     au.set_defaults(fn=cmd_audio)
+    fl = sub.add_parser("flicker-roi", help="measure local luma jumps against a control box in an F8 mark")
+    fl.add_argument("mark", help="directory containing the presented frame BMPs")
+    fl.add_argument("--region", nargs=4, type=int, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    fl.add_argument("--control", nargs=4, type=int, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    fl.add_argument("--threshold", type=float, default=8.0, help="luma levels of local contrast change")
+    fl.set_defaults(fn=cmd_flicker_roi)
     pl = sub.add_parser("play", help="play by hand: sound on, isolated save, summary + save kept when you close the game")
     pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
     pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")

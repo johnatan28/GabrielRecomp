@@ -15,6 +15,8 @@ blink too, so compare against a still scene and against the same route on a buil
 from __future__ import annotations
 
 import re
+from collections import Counter
+from math import isfinite
 from pathlib import Path
 
 NAME = re.compile(r"_(\d{5})_([0-9A-Fa-f]{8})\.bmp$")
@@ -28,6 +30,64 @@ def frames(prefix: str | Path) -> list[Path]:
         if m:
             out.append((int(m.group(1)), f))
     return [f for _, f in sorted(out)]
+
+
+def roi_contrast(paths: list[Path], region: tuple[int, int, int, int],
+                 control: tuple[int, int, int, int], threshold: float = 8.0) -> dict:
+    """Track local-vs-control luma in consecutive presented frames, not a bug verdict.
+
+    Use nearby non-overlapping boxes that stay on the same surfaces. Camera cuts,
+    moving geometry and lighting can still trigger events; inspect the clip.
+    """
+    from PIL import Image, ImageStat
+
+    if not isfinite(threshold) or threshold <= 0:
+        raise ValueError("threshold must be finite and positive")
+    if (max(region[0], control[0]) < min(region[2], control[2])
+            and max(region[1], control[1]) < min(region[3], control[3])):
+        raise ValueError("region and control must not overlap")
+    if not paths:
+        raise ValueError("no presented frame BMPs")
+    sizes = Counter()
+    entries = []
+    for p in paths:
+        match = NAME.search(p.name)
+        if not match:
+            raise ValueError(f"not a presented frame: {p.name}")
+        with Image.open(p) as im:
+            sizes[im.size] += 1
+            entries.append((p, int(match[1]), im.size))
+    # Prefer the larger target on a tie; never use screen-space boxes on a different target size.
+    frame_size = max(sizes, key=lambda s: (sizes[s], s[0] * s[1], s))
+    width, height = frame_size
+    for x0, y0, x1, y1 in (region, control):
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            raise ValueError(f"invalid box for predominant frame size {width}x{height}")
+
+    rows, events, skipped = [], [], []
+    prev = None
+    pairs = 0
+    for p, number, size in entries:
+        if size != frame_size:
+            skipped.append({"frame": number, "size": list(size)})
+            prev = None
+            continue
+        with Image.open(p) as im:
+            if im.size != size:
+                raise ValueError(f"frame size changed while reading {p.name}")
+            target, reference = (ImageStat.Stat(im.crop(box).convert("L")).mean[0]
+                                 for box in (region, control))
+        contrast = target - reference
+        rows.append({"frame": number, "target": round(target, 3),
+                     "control": round(reference, 3), "contrast": round(contrast, 3)})
+        if prev and number == prev[0] + 1:
+            pairs += 1
+            delta = contrast - prev[1]
+            if abs(delta) >= threshold:
+                events.append({"frame": number, "delta": round(delta, 3)})
+        prev = (number, contrast)
+    return {"frames": rows, "pairs": pairs, "events": events, "threshold": threshold,
+            "frame_size": list(frame_size), "skipped": skipped}
 
 
 def analyze(paths: list[Path], thr: int = 24, band: tuple[float, float] = (0.45, 1.0)) -> dict:

@@ -136,6 +136,16 @@ grave = falhou), ou `vh.py mark` (atalho "Van Helsing - Marcar piscada", que ago
 jogo apresentou (`VH_PRESENT_DUMP`); ao fechar o jogo o relatorio mede cada marca (`vhlib/flicker.py`: tamanho do alvo apresentado,
 piscadas por bloco de 20x20, ritmo entre quadros). Cada marca de 3 s pesa ~220 MB em 1x (660 MB em 2x) e desacelera o jogo enquanto grava.
 
+For a local shadow that the whole-frame score misses, select a fixed patch of ground and a nearby, non-overlapping control patch in the
+same clip (native frame coordinates, exclusive right/bottom edges). `flicker-roi` needs Pillow and emits JSON with per-frame contrast and
+abrupt changes (`--threshold`, default 8 grayscale levels). Use clips with comparable framing and inspect the frames: a camera cut, a
+moving object or local lighting can also cause a jump. Coordinates apply to the predominant frame size; other sizes are listed as skipped,
+and comparisons never bridge a skipped or missing frame. No consecutive frame pairs is an error, not a clean result.
+
+```bash
+py -3 harness/vh.py flicker-roi logs/harness/sessions/p1205_1135/dump/mark07 --region 260 870 420 955 --control 220 810 460 866
+```
+
 ## What this does NOT prove
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.

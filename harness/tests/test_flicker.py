@@ -6,11 +6,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
-    import numpy  # noqa: F401
     from PIL import Image
-    HAVE = True
+    HAVE_PIL = True
 except ImportError:
-    HAVE = False
+    HAVE_PIL = False
+
+try:
+    import numpy  # noqa: F401
+    HAVE_NUMPY = True
+except ImportError:
+    HAVE_NUMPY = False
 
 from vhlib import flicker  # noqa: E402
 
@@ -25,7 +30,7 @@ def make(tmp, specs, size=(64, 48)):
     return str(Path(tmp) / "dump")
 
 
-@unittest.skipUnless(HAVE, "needs Pillow and numpy")
+@unittest.skipUnless(HAVE_PIL and HAVE_NUMPY, "needs Pillow and numpy")
 class Flicker(unittest.TestCase):
     def run_specs(self, specs):
         with tempfile.TemporaryDirectory() as d:
@@ -78,6 +83,52 @@ class Flicker(unittest.TestCase):
         self.assertEqual(r["odd_size_frames"], 1)
         self.assertEqual(r["va_counts"]["00B00000"], 1)
         self.assertIn("different size", flicker.render(r))
+
+
+@unittest.skipUnless(HAVE_PIL, "needs Pillow")
+class RoiContrast(unittest.TestCase):
+    def test_ground_roi_finds_a_subthreshold_shadow_that_disappears_and_returns(self):
+        with tempfile.TemporaryDirectory() as d:
+            scene = lambda shade: lambda x, y: shade if x < 20 else 100
+            prefix = make(d, [("00A00000", scene(v), None) for v in (85, 100, 100, 85)])
+            r = flicker.roi_contrast(flicker.frames(prefix), (0, 20, 20, 40), (25, 20, 45, 40))
+            self.assertEqual([x["contrast"] for x in r["frames"]], [-15, 0, 0, -15])
+            self.assertEqual([x["frame"] for x in r["events"]], [1, 3])
+
+    def test_ground_roi_ignores_common_brightness_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y, n=n: n, None) for n in (90, 120, 90)])
+            r = flicker.roi_contrast(flicker.frames(prefix), (0, 20, 20, 40), (25, 20, 45, 40))
+            self.assertEqual(r["events"], [])
+
+    def test_ground_roi_does_not_compare_frames_across_a_numbering_gap(self):
+        with tempfile.TemporaryDirectory() as d:
+            scene = lambda shade: lambda x, y: shade if x < 20 else 100
+            prefix = make(d, [("00A00000", scene(v), None) for v in (85, 100, 100, 100)])
+            files = flicker.frames(prefix)
+            r = flicker.roi_contrast([files[0], *files[2:]], (0, 20, 20, 40), (25, 20, 45, 40))
+            self.assertEqual(r["pairs"], 1)
+            self.assertEqual(r["events"], [])
+
+    def test_ground_roi_rejects_overlapping_or_out_of_frame_boxes(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y: 100, None)] * 3)
+            files = flicker.frames(prefix)
+            for control in ((10, 20, 30, 40), (50, 20, 65, 40)):
+                with self.assertRaises(ValueError):
+                    flicker.roi_contrast(files, (0, 20, 20, 40), control)
+
+    def test_wrong_size_frames_are_reported_without_losing_valid_pairs(self):
+        with tempfile.TemporaryDirectory() as d:
+            scene = lambda shade: lambda x, y: shade if x < 20 else 100
+            specs = [("00A00000", scene(v), size) for v, size in
+                     ((85, (16, 16)), (85, None), (100, None), (85, (16, 16)), (85, None), (100, None))]
+            prefix = make(d, specs)
+            r = flicker.roi_contrast(flicker.frames(prefix), (0, 20, 20, 40), (25, 20, 45, 40))
+            self.assertEqual(r["frame_size"], [64, 48])
+            self.assertEqual(r["skipped"], [{"frame": 0, "size": [16, 16]}, {"frame": 3, "size": [16, 16]}])
+            self.assertEqual(r["pairs"], 2)
+            self.assertEqual([x["frame"] for x in r["events"]], [2, 5])
 
 
 if __name__ == "__main__":
