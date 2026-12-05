@@ -21,7 +21,7 @@ Facts this plan rests on (from `src/gpu/d3d11_backend.c` and the boot notes, not
 | 4 | Post anti-aliasing (FXAA/SMAA) in the present pass | **Viable** | Low-medium; softens the HUD unless the HUD is drawn after. SSAA from #1 already removes most jaggies | Not started |
 | 5 | HD texture replacement (hash-keyed pack, loaded from a local folder) | **Viable with work**: hook where textures are uploaded, key by the existing content hash, load PNG/DDS from disk | Medium-high. Must skip render targets, palette (P8) and cube/volume textures; mip chains; keep the hash stable. Replacement packs are game-derived art: **never in git**, local only (clean-room rule) | Design only |
 | 6 | AI-upscaled texture pack (generate #5's content) | **Viable offline**: dump textures (`VH_TEX_LOG` is a start), upscale with an ESRGAN-class model, write into the pack | Slow, needs per-texture review (alpha, normal-like data, UI). Quality varies | After #5 |
-| 7 | Widescreen (16:9) | **Needs research**: unknown whether the game has a 16:9 path (Xbox 480p/widescreen flag) or needs projection + HUD patches | High (HUD stretching, culling pop-in). Pillarbox today | Research first |
+| 7 | Widescreen (16:9) | **No free path**: the toolkit's widescreen video flag (`RECOMP_VIDEO_WIDESCREEN=1`) changes nothing the game draws (title, HUD and village identical, mean pixel diff 0.06), and the XBE has no 4/3 float constant to patch (aspect comes from the 640x480 surface at runtime). A real Hor+ view would need a wider render target plus projection/HUD patches | High. Meanwhile `VH_ASPECT` removes the bars (blur / zoom / stretch) | Bars: done. Real 16:9: research |
 | 8 | Better audio (reverb/DSP emulation, hi-fi resampling) | **Viable but large**: the DSP is a passthrough stub (`[APU] DSP GP/EP initialized (STUBBED)`) | High. Do after VH-005 / VH-009 are understood, since the same mix path is involved | After bugs |
 | 9 | Frame pacing / hitch counter, borderless fullscreen, vsync options | **Viable** | Low. The hitch counter is also what VH-008 needs | Hitch counter first |
 | 10 | >60 fps (interpolation / uncapped) | **Not recommended**: game logic is paced to 60 Hz (`RECOMP_VBLANK_HZ=240` is a benchmark switch, not game timing) | - | Rejected |
@@ -61,3 +61,10 @@ Johnatan played the "2x HD" shortcut: textures good, **all ground shadows solid 
 - New: `VH_RES=720p|1080p|1440p|4k` (whole scales of 480 lines, 6x max = 3840x2880) next to `VH_SCALE=1..6`. Desktop shortcut
   "Van Helsing - Escolher resolucao" asks for it. The window itself is already resizable and letterboxed 4:3; F11 = borderless.
 - Not done: sharper shadows (needs the root cause above), widescreen.
+
+## 2026-12-05: black bars
+
+`VH_ASPECT=fit|blur|zoom|stretch` (`vh.py play --aspect`, asked by the "Escolher resolucao" menu). Measured in a 2560x1369 window:
+`fit` 735 fully black columns (the original), the other three 0. `blur` keeps the 4:3 picture sharp and untouched in the middle and puts
+a blurred copy of the frame behind it (nothing cropped or stretched); `zoom` crops the top and bottom (the character's feet and part
+of the HUD go); `stretch` widens everything. Default stays `fit` (original behaviour is the default, AGENTS.md).

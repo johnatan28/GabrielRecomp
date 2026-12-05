@@ -127,6 +127,10 @@ use checagem de preto), `mission1-audio` (mission1-save + WAV do mix + `audio_on
 Atalhos: "Jogar", "Jogar 2x HD", "Escolher resolucao" (`play_menu.bat`). `vh.py session start --set VAR=1` / `play --set` /
 `play --res 1080p` passam variaveis RECOMP_/VH_/XBOX_ para o jogo.
 
+**Barras pretas laterais:** o jogo e 4:3 e nao tem caminho de 16:9 (`RECOMP_VIDEO_WIDESCREEN=1` nao muda nada do que ele desenha;
+medido). `VH_ASPECT=fit|blur|zoom|stretch` (`play --aspect`): `fit` = barras (padrao, original), `blur` = 4:3 nitido no meio e copia
+desfocada atras, `zoom` = preenche cortando em cima/embaixo, `stretch` = preenche alargando. O menu "Escolher resolucao" pergunta.
+
 **Piscar das sombras:** `vh.py mark` (atalho "Van Helsing - Marcar piscada") enquanto joga pelo "Jogar": grava ~3 s dos quadros que o
 jogo apresentou (`VH_PRESENT_DUMP`); ao fechar o jogo o relatorio mede cada marca (`vhlib/flicker.py`: tamanho do alvo apresentado,
 piscadas por bloco de 20x20, ritmo entre quadros). Cada marca de 3 s pesa ~220 MB em 1x (660 MB em 2x) e desacelera o jogo enquanto grava.
