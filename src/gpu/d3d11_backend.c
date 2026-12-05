@@ -1931,6 +1931,27 @@ static void present_dump(const Target *t)
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)st, 0);
 }
 
+/* VH_ASPECT: how the 4:3 frame fills a window of another shape.
+ *   fit     (default) the console's 4:3, black bars at the sides of a wide window
+ *   stretch fills the window, the picture is widened (circles become ovals)
+ *   zoom    fills the window keeping proportions, cropping the top and bottom
+ *   blur    4:3 in the middle, a blurred copy of the frame behind it where the bars were
+ * The game has no 16:9 path: RECOMP_VIDEO_WIDESCREEN=1 changes nothing it draws (measured). */
+enum { ASPECT_FIT, ASPECT_STRETCH, ASPECT_ZOOM, ASPECT_BLUR };
+static int s_aspect = -1;
+static Native s_bg1, s_bg2, s_bg3;
+
+static void aspect_init(void)
+{
+    const char *e = getenv("VH_ASPECT");
+    s_aspect = ASPECT_FIT;
+    if (!e) return;
+    if (!_stricmp(e, "stretch")) s_aspect = ASPECT_STRETCH;
+    else if (!_stricmp(e, "zoom")) s_aspect = ASPECT_ZOOM;
+    else if (!_stricmp(e, "blur")) s_aspect = ASPECT_BLUR;
+    fprintf(stderr, "[D3D11] VH_ASPECT=%s\n", e);
+}
+
 static void present_frame(const Target *t)
 {
     static const float black[4] = { 0, 0, 0, 1 };
@@ -1949,11 +1970,21 @@ static void present_frame(const Target *t)
         s_bb_w = cw; s_bb_h = ch;
     }
     ID3D11DeviceContext_ClearRenderTargetView(s_ctx, s_bb_rtv, black);
-    /* 4:3, the console's output, letterboxed into the client area. */
+    if (s_aspect < 0) aspect_init();
+    /* 4:3, the console's output, letterboxed into the client area (unless VH_ASPECT says otherwise). */
     sx = (float)cw / 4.0f;
     sy = (float)ch / 3.0f;
     k = sx < sy ? sx : sy;
+    if (s_aspect == ASPECT_ZOOM) k = sx > sy ? sx : sy;
     w = 4.0f * k; h = 3.0f * k;
+    if (s_aspect == ASPECT_STRETCH) { w = (float)cw; h = (float)ch; }
+    if (s_aspect == ASPECT_BLUR && (float)cw * 3.0f > (float)ch * 4.0f + 1.0f
+        && native_get(&s_bg1, 320, 240) && native_get(&s_bg2, 80, 60) && native_get(&s_bg3, 20, 15)) {
+        blit(t->srv, s_bg1.rtv, 0, 0, 320, 240, 1);          /* 4x down, three times: a soft backdrop */
+        blit(s_bg1.srv, s_bg2.rtv, 0, 0, 80, 60, 1);
+        blit(s_bg2.srv, s_bg3.rtv, 0, 0, 20, 15, 1);
+        blit(s_bg3.srv, s_bb_rtv, 0, 0, (float)cw, (float)ch, 1);
+    }
     blit(t->srv, s_bb_rtv, ((float)cw - w) * 0.5f, ((float)ch - h) * 0.5f, w, h, 1);
     IDXGISwapChain1_Present(s_chain, s_vsync, 0);
 }
