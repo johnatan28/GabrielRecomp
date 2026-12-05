@@ -218,6 +218,10 @@ def cmd_play(a):
         env.setdefault("VH_RES", a.res)
     if a.aspect:
         env.setdefault("VH_ASPECT", a.aspect)
+    # A 128 ms XAudio2 queue (default 43 ms) absorbs the APU front-end trap waits that left the speaker silent ~13-25 ms
+    # every couple of seconds (VH-005: 74-87 holes per 194 s at 43 ms, 0-3 at 128 ms). Scenarios keep the default.
+    env.setdefault("RECOMP_AUDIO_BUF_SAMPLES", "1024")
+    env.setdefault("RECOMP_AUDIO_BUF_COUNT", "6")
     return session.play(a.save_as, seed=a.seed, profile=a.profile, extra_env=env)
 
 

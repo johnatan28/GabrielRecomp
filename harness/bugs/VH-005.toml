@@ -1,6 +1,6 @@
 id = "VH-005"
 title = "Background audio crackle in mission 1"
-status = "open"
+status = "fix-unverified"
 area = "audio"
 reported = "2026-11-30"
 reported_by = "johnatan"
@@ -29,7 +29,10 @@ hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left 
 # The mix itself is clean (audio.wav == dev.raw, RECOMP_AUDIO_DEV_RAW added to the toolkit, 0 drops, 0 discontinuities).
 # Profile abuf128 (6 x 1024 = 128 ms): 0 starves, 0 s of silence, fps unchanged. abuf171 (8 x 1024): 0 starves but ONE crash
 # at 112 s inside the title's APU ISR (sub_001E62BE+0x1FE <- 0x001E3FD0, read 0xFFFFFFBE after FE reg 0x2058 = 0xFFFF);
-# never seen in any other log. Pending: repeat runs qabuf128b/c and qabuf171b, then make 128 ms the play default if clean.
+# never seen in any other log. Repeats: abuf128 runs b = 3 holes (95 ms), c = 0 (cut at 189 s, no crash); abuf171 b = 0, no crash.
+# DONE: `vh.py play` (all desktop shortcuts) now uses 6 x 1024 (128 ms). Scenarios keep 43 ms so the harness still sees the
+# starvation. Status stays fix-unverified until the user says the background stutter is gone. The abuf171 crash is logged
+# but unexplained (one occurrence in 2 runs).
 # 2026-12-05: XA2 underrun totals of identical 140 s runs ranged 3..217 (see VH-008): the host audio queue starves with machine load, in step
 # with the frame hitches, so the right-ear stutter may be load/device related. Not the same as a one-channel defect, which stays unexplained.
 # Session p1204_1907 (24 min, Hyde fight -> mission 1) had only 3 [XA2] underrun lines in total, so host underruns do not explain
