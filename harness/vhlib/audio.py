@@ -16,6 +16,38 @@ from pathlib import Path
 DEFAULT_THR = 4000          # 16-bit units; a click must deviate this much from the mean of its neighbours
 MIN_CLICKS_PER_S = 20       # a second counts as "crackling" on a channel from this many clicks
 QUIET_MAX_PER_S = 2         # ... while the other channel has at most this many in the same second
+HF_WINDOW_S = 10            # high-frequency balance is measured over windows this long
+HF_MIN = 3.0                # a window counts only if one side has at least this much hf (16-bit units, RMS of x[i]-x[i-1])
+HF_RATIO_MAX = 1.5          # median louder/quieter hf ratio above this = one ear hisses (game sounds sit at 1.0-1.4)
+
+
+def hf_balance(left, right, fr: int) -> dict:
+    """High-frequency energy per channel (RMS of the sample-to-sample difference) per HF_WINDOW_S window.
+
+    Why: the right-ear hiss of 2026-12-05 was not isolated clicks (0 found) but a low, constant 69 ms loop of hiss in one
+    channel -- the LFE mixbin sent to the right by the even/odd mixdown. The clicks detector cannot see it; this can
+    (right/left hf 1.5-36 before the fix, 0.97-1.4 after)."""
+    n = len(left)
+    w = max(1, int(fr * HF_WINDOW_S))
+    out = []
+    for s0 in range(0, n - w + 1, w):
+        sl = sr = 0.0
+        pl, pr = left[s0], right[s0]
+        for i in range(s0 + 1, s0 + w):
+            a, b = left[i], right[i]
+            dl, dr = a - pl, b - pr
+            sl += dl * dl
+            sr += dr * dr
+            pl, pr = a, b
+        hl, hr = (sl / w) ** 0.5, (sr / w) ** 0.5
+        out.append({"from_s": round(s0 / fr), "hf_L": round(hl, 1), "hf_R": round(hr, 1)})
+    used = [x for x in out if max(x["hf_L"], x["hf_R"]) >= HF_MIN]
+    ratios = sorted(max(x["hf_R"], 0.5) / max(x["hf_L"], 0.5) for x in used)
+    med = ratios[len(ratios) // 2] if ratios else 1.0
+    louder = "R" if med >= 1.0 else "L"
+    sym = med if med >= 1.0 else 1.0 / med
+    return {"windows": out, "used": len(used), "median_ratio_R_over_L": round(med, 2),
+            "louder": louder, "imbalance": round(sym, 2)}
 
 
 def load_stereo16(path: str | Path) -> tuple[array.array, array.array, int]:
@@ -68,6 +100,7 @@ def analyze(path: str | Path, thr: int = DEFAULT_THR) -> dict:
         for a, b, n in run:
             res["asymmetric"].append({"channel": name, "from_s": a, "to_s": b + 1, "clicks": n})
     res["asymmetric"].sort(key=lambda r: r["from_s"])
+    res["hf"] = hf_balance(left, right, fr)
     return res
 
 
@@ -84,4 +117,8 @@ def render(r: dict) -> str:
         L.append("  a hard-panned noisy effect looks the same.")
     else:
         L.append("  no one-ear crackle stretch")
+    h = r.get("hf")
+    if h:
+        L.append(f"  high-frequency balance: median R/L {h['median_ratio_R_over_L']} over {h['used']} windows of {HF_WINDOW_S} s"
+                 f" ({'ONE-EAR HISS on ' + h['louder'] if h['imbalance'] > HF_RATIO_MAX else 'balanced'})")
     return "\n".join(L)

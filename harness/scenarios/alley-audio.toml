@@ -1,0 +1,74 @@
+id = "alley-audio"
+description = "Checkpoint in the village alley before the skeleton fight (johnatan session 2026-12-05 10:38), standing still: the APU mix is checked for one-ear hiss (audio_hf_balance). Before the mixdown fix the right channel had 2x the high-frequency energy of the left here: the LFE bin (hiss) went to the right ear only (VH-005)"
+profile = "audio"
+duration_s = 140
+stall_secs = 90
+# Seed: johnatan's in-game save from the session of 2026-12-04 19:07 (git-ignored). Continue loads the village at the start of
+# mission 1 (snow, Van Helsing in the street; screenshot of session chk). The harness copies it into the run's own RECOMP_SAVE_DIR.
+save_seed = "logs/save_backup_play_1205_1038"
+# Two Starts: the first skips the intro movie, the second picks "Continue" on the title menu.
+# (One Start leaves the run on the title menu, with the village as its backdrop: an earlier version of this scenario
+# "completed" 200 s of exactly that. The mission1-level milestone only fires once the level is really loaded.)
+pad = "30000:start,46000:start"
+# No input after the load: the hiss was there with the player standing still.
+mute = true
+
+screenshots_at_s = [70, 100, 130]
+
+[env]
+RECOMP_AUDIO_WAV = '{run}/audio.wav'
+# what XAudio2 really handed to the speakers (raw s16 stereo 48 kHz), to compare with the mix above
+RECOMP_AUDIO_DEV_RAW = '{run}/dev.raw'
+RECOMP_APU_BIN_STATS = "10"
+# the 128 ms queue the play shortcuts use (VH-005 starvation is measured by mission1-audio, at the 43 ms default)
+RECOMP_AUDIO_BUF_SAMPLES = "1024"
+RECOMP_AUDIO_BUF_COUNT = "6"
+
+[[milestone]]
+name = "window"
+regex = "\\[FBWIN\\] framebuffer window open"
+
+[[milestone]]
+name = "checkpoint-loaded"
+# the save's slots are opened when Continue is chosen
+regex = "(?i)\\[FILE\\] u:\\\\12e19e909c1f\\\\savedata0"
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_wild_icall"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "unimpl_known"
+[[check]]
+id = "failed_opens_known"
+[[check]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+[[check]]
+id = "fps_no_stall"
+below = 20
+min_seconds = 20
+[[check]]
+id = "milestone"
+name = "checkpoint-loaded"
+[[check]]
+id = "no_offscreen_present"
+[[check]]
+id = "max_underruns"
+value = 10
+[[check]]
+id = "screenshot_not_black"
+[[check]]
+id = "audio_one_ear"
+[[check]]
+id = "audio_hf_balance"
+value = 1.5

@@ -76,3 +76,6 @@ value = 10
 id = "screenshot_not_black"
 [[check]]
 id = "audio_one_ear"
+[[check]]
+id = "audio_hf_balance"
+value = 1.5

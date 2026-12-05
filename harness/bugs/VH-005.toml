@@ -22,7 +22,16 @@ evidence = [
 
 hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left clean, 90-98 s, in the 2026-11-30 captures) does NOT reproduce on the current exe: scenario intro-audio (intro movie played to the end, run 261205-003727) and mission1-audio (village, monkey input, run 261205-002755) both give a CLEAN final mix, 0-6 isolated clicks in 190 s and none one-sided. The old WAVs predate the memory-corruption fix, so the stretch was probably that bug. What the user still hears (right ear, village, 2x session of 2026-12-04 20:26, no [XA2] underrun lines) is therefore NOT a click-in-the-mix defect. Candidates left: (a) the stale-lap replay of a streamed ring (monitor RECOMP_APU_RING, see the mission1-audio run), which no per-sample check sees; (b) something after the mix (XAudio2 buffer drop when the voice queue is full, or the Windows device/driver); (c) only in scenes not captured yet (church-roof cutscene, train, mission 2). HRTF is not the cause: with RECOMP_APU_HRTF=0 the mix gets much WORSE (profile audionh: 5406 L and 2902 R clicks)."
 
-# 2026-12-05 night, LEADING CAUSE of the background "tete tete" (user: sounds like the menu cursor repeating): speaker
+# 2026-12-05 ROOT CAUSE of the one-ear noise (user still heard it with the 128 ms queue, 4 underruns only): the toolkit's
+# stereo mixdown (apu_dsp.c) summed even mixbins left and odd right. RECOMP_APU_BIN_STATS showed bin 3 (LFE) carries hiss
+# (hf/rms 0.5-0.9; real sounds 0.03-0.1), so the LFE went to the RIGHT ear only: a 3328-sample (69.3 ms) loop of hiss,
+# corr 0.81-0.90 between periods, right-only hf mean 64 vs 1.2 after. Same rule sent the centre bin left only and swapped
+# the FX-send pair 11/12. Fix: RECOMP_APU_MIXDOWN=xbox (default) = DSMIXBIN layout (LFE and I3DL2 send dropped, centre
+# both at 0.707, 3D crosstalk L/R, FX sends paired from 11); =evenodd keeps the old rule. New check audio_hf_balance.
+# Control run 261205-135814-alley-audio-vh005-control (profile audioeo): FAILED, R/L 2.59. Fixed run
+# 261205-140624-alley-audio-vh005-fixed3: COMPLETED, R/L 1.05. Waiting for the user's ears (needs_human).
+# mission1-audio (village start) was balanced before the fix too (1.04): the LFE hiss is scene-dependent.
+# 2026-12-05 night, earlier lead (a second, smaller issue) for the background "tete tete" (user: sounds like the menu cursor repeating): speaker
 # starvation. [AUDIO-HOST] (toolkit) counts the silence the device really played: mission1-audio default queue (4 x 512 =
 # 43 ms) = 74-87 holes of ~13-25 ms (1.0-1.3 s of silence in 194 s, all through gameplay), each one an APU front-end trap
 # wait (FECTL trapped until the title's DirectSound ISR clears it; trap_spells ~ starves) longer than the queue.
@@ -39,4 +48,4 @@ hypothesis = "CORRECTED 2026-12-05. The earlier lead (right channel noisy, left 
 # a near-constant right-ear crackle: it fits the mix lead above better.
 # Next: re-capture the WAV with the CURRENT exe (profile "audio"), run `vh.py audio` on it, identify the voice at the flagged stretch.
 # Needs a human ear on the result to close.
-repro_scenario = ""
+repro_scenario = "alley-audio"

@@ -243,6 +243,21 @@ def c_audio_one_ear(f, p, ctx):
     return _r(PASS, f"no one-ear crackle in {ctx.audio['duration_s']} s of audio (clicks L {c['L']['clicks']}, R {c['R']['clicks']})")
 
 
+def c_audio_hf_balance(f, p, ctx):
+    """One ear hissing all the time: median high-frequency ratio between channels (vhlib.audio.hf_balance) under
+    `value` (default 1.5). Caught the LFE bin sent to the right ear only (R/L 2.5 median) that the click check missed."""
+    if ctx.audio is None:
+        return _r(BLOCKED, "no WAV captured (profile audio + RECOMP_AUDIO_WAV={run}/audio.wav)")
+    h = ctx.audio.get("hf")
+    if not h or not h["used"]:
+        return _r(BLOCKED, "no window with enough high-frequency signal to compare")
+    lim = float(p.get("value", 1.5))
+    msg = f"median R/L high-frequency ratio {h['median_ratio_R_over_L']} over {h['used']} windows (limit {lim})"
+    if h["imbalance"] > lim:
+        return _r(FAIL, f"one-ear hiss on {h['louder']}: " + msg, windows=h["windows"])
+    return _r(PASS, msg)
+
+
 def c_screenshot_black_floor(f, p, ctx):
     """Broken shadows paint big pure-black areas on the ground (internal scale > 1 once did: 35% of the lower part of the frame,
     against ~0.1% when healthy). Looks only at shots taken from `from_s` seconds on (earlier ones are menus/loading) and
@@ -353,6 +368,7 @@ CHECKS = {
     "screenshot_not_black": c_screenshot_not_black,
     "screenshot_black_floor": c_screenshot_black_floor,
     "audio_one_ear": c_audio_one_ear,
+    "audio_hf_balance": c_audio_hf_balance,
     "screenshot_edge_clean": c_screenshot_edge_clean,
     "fps_regression": c_fps_regression,
     "exe_fresh": c_exe_fresh,

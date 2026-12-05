@@ -248,3 +248,23 @@ RECOMP_APU_VOICE_LOG = "1"
 RECOMP_AUDIO_HOST = "1"
 RECOMP_AUDIO_BUF_SAMPLES = "1024"
 RECOMP_AUDIO_BUF_COUNT = "8"
+
+
+[profiles.audioeo]
+description = "CONTROL for VH-005: the audio profile with the previous even-bins-left / odd-bins-right mixdown (LFE hiss in the right ear)"
+[profiles.audioeo.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_GUEST_LOCK = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+RECOMP_APU_TRACE = "1"
+RECOMP_APU_VOICE_LOG = "1"
+RECOMP_AUDIO_HOST = "1"
+RECOMP_APU_MIXDOWN = "evenodd"
