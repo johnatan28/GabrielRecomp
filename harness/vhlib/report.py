@@ -39,6 +39,12 @@ def findings(facts: dict) -> list[str]:
     fs = facts.get("fps_samples") or []
     for s in stalls(fs, 20)[:3]:
         out.append(f"fps under 20 from {s['from_s']}s to {s['to_s']}s (min {s['min_fps']})")
+    hs = facts.get("hitches") or []
+    if hs:
+        out_n = sum(1 for h in hs if h["outside_ms"] > 0.7 * h["dt_ms"])
+        worst = max(hs, key=lambda h: h["dt_ms"])
+        out.append(f"{len(hs)} frame hitch(es) over the limit, worst {worst['dt_ms']} ms (line {worst['line']}); "
+                   f"{out_n} spent mostly OUTSIDE the renderer (executor/guest/IO), {len(hs) - out_n} inside it")
     if facts.get("underruns", {}).get("sdl2") or facts.get("underruns", {}).get("host_starves"):
         out.append(f"audio underruns: {facts['underruns']}")
     return out

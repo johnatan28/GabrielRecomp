@@ -169,3 +169,19 @@ RECOMP_KEYBOARD = "1"
 RECOMP_GUEST_LOCK = "1"
 RECOMP_CONTIG_AVOID_IMAGE = "1"
 VH_RES = "1080p"
+
+
+[profiles.nolock]
+description = "A/B for stutter/audio: dev WITHOUT RECOMP_GUEST_LOCK (VH_NO_DEFAULTS=1 so the exe does not put it back). Expect the VH-007 corruption risk to be covered by RECOMP_CONTIG_AVOID_IMAGE only: use for short A/B runs"
+[profiles.nolock.env]
+RECOMP_PB_EXEC = "1"
+RECOMP_PB_WALK = "dma"
+RECOMP_TITLE_KEVENTS = "1"
+RECOMP_VBLANK = "paced"
+RECOMP_AC97_READY = "1"
+RECOMP_USB = "1"
+RECOMP_ASYNC_IO = "1"
+RECOMP_FB_WINDOW = "1"
+RECOMP_KEYBOARD = "1"
+RECOMP_CONTIG_AVOID_IMAGE = "1"
+VH_NO_DEFAULTS = "1"

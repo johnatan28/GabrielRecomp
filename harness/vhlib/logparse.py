@@ -28,6 +28,7 @@ RE_FILE_OPEN = re.compile(r"\[FILE\] (\S.*?) \(disp \d+ opts 0x[0-9A-Fa-f]+ from
 RE_FILE_FAIL = re.compile(r"\[FILE\] (\S.*?)\s+-> 0x([0-9A-Fa-f]{8}) FAILED")
 RE_GPU_UNHANDLED = re.compile(r"\| (\d+) unhandled methods \((\d+) distinct\)")
 RE_CONTIG_PEAK = re.compile(r"\[CONTIG\].* peak (\d+) KB")
+RE_HITCH = re.compile(r"\[HITCH\] flip=(\d+) dt=([0-9.]+) ms \| in back end ([0-9.]+) \(draw ([0-9.]+) of which tex ([0-9.]+), clear ([0-9.]+), sync ([0-9.]+)\) \| outside ([0-9.-]+) \| draws (\d+), tex new (\d+) changed (\d+), vsh programs built \+(-?\d+)")
 RE_SDL_UNDERRUN = re.compile(r"\[SDL2\] underrun x(\d+)")
 RE_XA2_UNDERRUN = re.compile(r"\[XA2\].*underrun", re.I)
 RE_AUDIO_STARVE = re.compile(r"\[AUDIO-HOST\].* starves=(\d+)")
@@ -75,6 +76,7 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         "contig_peak_kb": None,
         "underruns": {"sdl2": 0, "xa2_lines": 0, "host_starves": 0},
         "pad_last_ms": None,
+        "hitches": [],              # [{line, dt_ms, inside_ms, tex_ms, sync_ms, outside_ms, tex_new, tex_changed, vsh_built}]
         "sw_methods": 0,
         "milestones": {},
     }
@@ -182,6 +184,12 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         m = RE_SDL_UNDERRUN.search(line)
         if m:
             f["underruns"]["sdl2"] = max(f["underruns"]["sdl2"], int(m.group(1)))
+            continue
+        m = RE_HITCH.search(line)
+        if m:
+            f["hitches"].append({"line": n, "dt_ms": float(m.group(2)), "inside_ms": float(m.group(3)),
+                                 "tex_ms": float(m.group(5)), "sync_ms": float(m.group(7)), "outside_ms": float(m.group(8)),
+                                 "tex_new": int(m.group(10)), "tex_changed": int(m.group(11)), "vsh_built": int(m.group(12))})
             continue
         if RE_XA2_UNDERRUN.search(line):
             f["underruns"]["xa2_lines"] += 1

@@ -86,5 +86,22 @@ class LogParse(unittest.TestCase):
             self.assertEqual(len(f["crashes"]), 1)
 
 
+class Hitches(unittest.TestCase):
+    LINE = ("[HITCH] flip=123 dt=213.3 ms | in back end 12.5 (draw 10.1 of which tex 8.7, clear 0.4, sync 2.0) | outside 200.8"
+            " | draws 40, tex new 12 changed 3, vsh programs built +2")
+
+    def test_hitch_line_is_parsed_and_summarised_as_outside_the_renderer(self):
+        from vhlib import report
+        f = logparse.parse_text(iter(["boot", self.LINE, "more"]))
+        self.assertEqual(len(f["hitches"]), 1)
+        h = f["hitches"][0]
+        self.assertEqual((h["line"], h["dt_ms"], h["outside_ms"], h["tex_new"], h["vsh_built"]), (2, 213.3, 200.8, 12, 2))
+        self.assertTrue(any("OUTSIDE the renderer" in x for x in report.findings(f)))
+
+    def test_garbage_hitch_line_is_ignored(self):
+        f = logparse.parse_text(iter(["[HITCH] flip=x dt=oops"]))
+        self.assertEqual(f["hitches"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

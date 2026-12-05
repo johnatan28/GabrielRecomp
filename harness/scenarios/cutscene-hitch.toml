@@ -1,0 +1,29 @@
+id = "cutscene-hitch"
+description = "New Game from the title (no save needed): Start, Start, A, A, then the opening cutscene plays untouched. Looks for frame hitches ([HITCH] lines from the exe) and reports where the time went (VH-008)"
+profile = "dev"
+duration_s = 150
+stall_secs = 90
+# Times count from the first pad report: Start skips the intro movie, Start opens New Game (choose a slot), A, A confirm it.
+pad = "30000:start,46000:start,54000:a,64000:a"
+mute = true
+screenshots_at_s = [75, 100, 130]
+
+[env]
+VH_HITCH_MS = "50"
+
+[[milestone]]
+name = "window"
+regex = '\[FBWIN\] framebuffer window open'
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "screenshot_not_black"
