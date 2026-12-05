@@ -376,6 +376,7 @@ static void report_stack_overflow(PEXCEPTION_POINTERS ep)
  * the guest return addresses. Van Helsing's sound library free() pointer at
  * 0x232798 turned into 0xCCCCCCC0 three seconds into every boot. */
 static uintptr_t s_watch_host;
+static DWORD t_start;
 static volatile LONG s_watch_hits;
 
 static void watch_arm_all(void)
@@ -393,17 +394,19 @@ static void watch_arm_all(void)
         CONTEXT c;
         if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
         for (i = 0; i < narmed; i++) if (armed[i] == te.th32ThreadID) { seen = 1; break; }
-        if (seen || narmed >= 256) continue;
+        /* re-check armed threads too: a context restore can clear DR7 */
+        if (!seen && narmed >= 256) continue;
         th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT,
                         FALSE, te.th32ThreadID);
         if (!th) continue;
         if (SuspendThread(th) != (DWORD)-1) {
             memset(&c, 0, sizeof c);
             c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-            if (GetThreadContext(th, &c)) {
+            if (GetThreadContext(th, &c) && !(seen && c.Dr0 == s_watch_host && (c.Dr7 & 1))) {
+                if (seen) { static int rearm; if (rearm++ < 5) fprintf(stderr, "[WATCH] re-armed tid %lu\n", te.th32ThreadID); }
                 c.Dr0 = s_watch_host;
                 c.Dr7 = (c.Dr7 & ~0x000F0003ull) | 1ull | (1ull << 16) | (3ull << 18);
-                if (SetThreadContext(th, &c)) armed[narmed++] = te.th32ThreadID;
+                if (SetThreadContext(th, &c) && !seen) armed[narmed++] = te.th32ThreadID;
             }
             ResumeThread(th);
         }
@@ -425,6 +428,7 @@ static void watch_start(void)
     uint32_t va;
     if (!e || !*e) return;
     va = (uint32_t)strtoul(e, NULL, 16);
+    t_start = GetTickCount();
     s_watch_host = (uintptr_t)g_xbox_mem_offset + va;
     fprintf(stderr, "[WATCH] write watchpoint on guest 0x%08X (host %p)\n", va, (void *)s_watch_host);
     watch_arm_all();
@@ -436,13 +440,39 @@ static void watch_report(PEXCEPTION_POINTERS ep)
     char buf[sizeof(SYMBOL_INFO) + 256];
     SYMBOL_INFO *sym = (SYMBOL_INFO *)buf;
     DWORD64 disp = 0;
-    LONG n = InterlockedIncrement(&s_watch_hits);
+    static DWORD after = (DWORD)-1;
+    static uint64_t seen[256];
+    static int nseen;
+    LONG n;
     int i, shown = 0;
+    uint64_t key;
+    if (after == (DWORD)-1) {
+        const char *e = getenv("RECOMP_WATCH_AFTER_MS");
+        after = e ? (DWORD)strtoul(e, NULL, 10) : 0;
+    }
+    if (GetTickCount() - t_start < after) return;
+    {   /* RECOMP_WATCH_CHANGES: only writes that change the value */
+        static uint32_t lastv; static int have;
+        uint32_t v = *(volatile uint32_t *)s_watch_host;
+        if (getenv("RECOMP_WATCH_CHANGES") && have && v == lastv) return;
+        lastv = v; have = 1;
+    }
+    /* each distinct writer (host RIP + first guest return address) once */
+    key = (uint64_t)ep->ContextRecord->Rip;
+    if (g_esp) {
+        const uint32_t *sp0 = (const uint32_t *)((uintptr_t)g_xbox_mem_offset + g_esp);
+        for (i = 0; i < 64; i++)
+            if (sp0[i] > g_xbox_code_lo && sp0[i] < g_xbox_code_hi) { key ^= (uint64_t)sp0[i] << 40; break; }
+    }
+    if (!getenv("RECOMP_WATCH_ALL"))
+        for (i = 0; i < nseen; i++) if (seen[i] == key) return;
+    if (nseen < 256) seen[nseen++] = key;
+    n = InterlockedIncrement(&s_watch_hits);
     if (n > 200) return;
     memset(buf, 0, sizeof buf);
     sym->SizeOfStruct = sizeof(SYMBOL_INFO);
     sym->MaxNameLen = 255;
-    fprintf(stderr, "[WATCH] #%ld tid %lu wrote %08X", n, GetCurrentThreadId(),
+    fprintf(stderr, "[WATCH] #%ld t=%lu ms tid %lu wrote %08X", n, GetTickCount() - t_start, GetCurrentThreadId(),
             *(volatile uint32_t *)s_watch_host);
     if (SymFromAddr(GetCurrentProcess(), (DWORD64)ep->ContextRecord->Rip, &disp, sym))
         fprintf(stderr, " in %s+0x%llX", sym->Name, (unsigned long long)disp);
