@@ -2016,12 +2016,75 @@ static void be_present_sync(void)
     s_t_sync += qpc() - t0;
 }
 
+/* Hitches: a frame that took longer than VH_HITCH_MS (default 60, 0 = off) since the previous flip is logged with where the time
+ * went: inside this back end (draw/tex/clear/sync, from the running totals' deltas) or outside it (the executor, the guest, file
+ * I/O, the vblank pacing). Position in the log tells what else happened (file opens). First 300 only. */
+static LONGLONG hc_last_q, hc_draw, hc_tex, hc_clear, hc_sync;
+static unsigned long long hc_new, hc_chg, hc_draws;
+
+static void hitch_check(LONGLONG now_q)
+{
+#define last_q hc_last_q
+#define p_draw hc_draw
+#define p_tex hc_tex
+#define p_clear hc_clear
+#define p_sync hc_sync
+#define p_new hc_new
+#define p_chg hc_chg
+#define p_draws hc_draws
+    static unsigned long long frame_no;
+    static long p_built;
+    static double limit = -1.0;
+    static int printed;
+    LARGE_INTEGER f;
+    double ms_per_tick, dt;
+    QueryPerformanceFrequency(&f);
+    ms_per_tick = 1000.0 / (double)f.QuadPart;
+    if (limit < 0) {
+        const char *e = getenv("VH_HITCH_MS");
+        limit = e ? atof(e) : 60.0;
+    }
+    frame_no++;
+    if (last_q && limit > 0 && printed < 300) {
+        dt = (double)(now_q - last_q) * ms_per_tick;
+        if (dt > limit) {
+            double d_draw = (double)(s_t_draw - p_draw) * ms_per_tick, d_tex = (double)(s_t_tex - p_tex) * ms_per_tick;
+            double d_clear = (double)(s_t_clear - p_clear) * ms_per_tick, d_sync = (double)(s_t_sync - p_sync) * ms_per_tick;
+            double inside = d_draw + d_clear + d_sync;
+            printed++;
+            fprintf(stderr, "[HITCH] flip=%llu dt=%.1f ms | in back end %.1f (draw %.1f of which tex %.1f, clear %.1f, sync %.1f) | outside %.1f"
+                    " | draws %llu, tex new %llu changed %llu, vsh programs built +%ld\n",
+                    frame_no, dt, inside, d_draw, d_tex, d_clear, d_sync, dt - inside,
+                    s_stat_draws - p_draws, s_stat_tex_new - p_new, s_stat_tex_changed - p_chg, (long)s_vsh_built - p_built);
+        }
+    }
+    last_q = now_q;
+    p_draw = s_t_draw; p_tex = s_t_tex; p_clear = s_t_clear; p_sync = s_t_sync;
+    p_new = s_stat_tex_new; p_chg = s_stat_tex_changed; p_draws = s_stat_draws; p_built = (long)s_vsh_built;
+#undef last_q
+#undef p_draw
+#undef p_tex
+#undef p_clear
+#undef p_sync
+#undef p_new
+#undef p_chg
+#undef p_draws
+}
+
+/* The 10 s stats reset the totals the deltas are taken against: restart the baseline from zero. */
+static void hitch_reset_snapshots(void)
+{
+    hc_draw = hc_tex = hc_clear = hc_sync = 0;
+    hc_new = hc_chg = hc_draws = 0;
+}
+
 static void be_flip(void)
 {
     static DWORD t0;
     DWORD now = GetTickCount();
     s_stat_flips++;
     s_tex_epoch++;
+    hitch_check(qpc());
     if (!t0) t0 = now;
     if (now - t0 >= 10000) {
         LARGE_INTEGER f;
@@ -2038,6 +2101,7 @@ static void be_flip(void)
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
         s_stat_rc_draws = 0;
+        hitch_reset_snapshots();
         t0 = now;
     }
 }
