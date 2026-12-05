@@ -161,6 +161,71 @@ def bring_to_front() -> bool:
     return bool(h and u.SetForegroundWindow(h))
 
 
+class MarkHotkey:
+    """F8 while the game runs = `vh.py mark` for this session, without leaving the game. One beep when the 3 s recording
+    starts, two when it is saved, a low one if it failed. The hotkey is global but only registered while `play` waits."""
+
+    VK = 0x77            # F8 (the toolkit uses F9 for mouse/keyboard and F11 for fullscreen)
+
+    def __init__(self, name: str):
+        import threading
+        self.name = name
+        self.tid = None
+        self.busy = False
+        self.ok = False
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        self.ready.wait(2.0)
+
+    @staticmethod
+    def _beep(*notes):
+        try:
+            import winsound
+            for hz, ms in notes:
+                winsound.Beep(hz, ms)
+        except Exception:
+            pass
+
+    def _mark(self):
+        from . import marks
+        self.busy = True
+        try:
+            self._beep((880, 120))
+            target, n = marks.mark(3.0, name=self.name)
+            print(f"[F8] piscada marcada: {n} quadros em {target.name}", flush=True)
+            self._beep((1320, 90), (1320, 90))
+        except Exception as e:
+            print(f"[F8] falhou: {e}", flush=True)
+            self._beep((300, 400))
+        finally:
+            self.busy = False
+
+    def _loop(self):
+        import ctypes
+        import ctypes.wintypes as wt
+        import threading
+        u = ctypes.WinDLL("user32")
+        self.tid = ctypes.WinDLL("kernel32").GetCurrentThreadId()
+        self.ok = bool(u.RegisterHotKey(None, 1, 0x4000, self.VK))          # MOD_NOREPEAT
+        self.ready.set()
+        if not self.ok:
+            return
+        msg = wt.MSG()
+        try:
+            while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312 and not self.busy:                  # WM_HOTKEY
+                    threading.Thread(target=self._mark, daemon=True).start()
+        finally:
+            u.UnregisterHotKey(None, 1)
+
+    def close(self):
+        if self.tid:
+            import ctypes
+            ctypes.WinDLL("user32").PostThreadMessageW(self.tid, 0x0012, 0, 0)   # WM_QUIT
+            self.thread.join(2.0)
+
+
 def play(save_name: str | None = None, seed: str | None = "logs/save_backup_postboss", profile: str = "dev",
          extra_env: dict | None = None) -> int:
     """A human plays: sound on, window in front, isolated save. When the game exits, print the triage of the log and keep
@@ -173,11 +238,18 @@ def play(save_name: str | None = None, seed: str | None = "logs/save_backup_post
     print("Feche a janela do jogo quando terminar (ou Ctrl+C aqui). Vou resumir a sessao e guardar o save.")
     if not bring_to_front():
         print("(nao consegui trazer a janela para a frente; procure na barra de tarefas)")
+    hk = MarkHotkey(name)
+    if hk.ok:
+        print("Viu a sombra piscar? Aperte F8 NA HORA: 1 bipe = gravando 3 s, 2 bipes = guardado (o jogo fica lento nesses 3 s).")
+    else:
+        print("(F8 ocupado por outro programa: use o atalho 'Van Helsing - Marcar piscada')")
     try:
         while _alive_pid(st["pid"]):
             time.sleep(1.0)
     except KeyboardInterrupt:
         print("\nCtrl+C: encerrando o jogo desta sessao.")
+    finally:
+        hk.close()
     print()
     print(status(name))
     try:
