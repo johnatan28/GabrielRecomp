@@ -1,10 +1,10 @@
 id = "continue-save"
-description = "Continue from the saved checkpoint (isolated copy of logs/save_backup_postboss: loads an early Notre Dame checkpoint) and play with a deterministic monkey script"
+description = "Continue from the saved checkpoint (isolated copy of logs/save_backup_postboss: loads the start of the Hyde fight) and play with a deterministic monkey script"
 profile = "dev"
 duration_s = 200
 stall_secs = 90
 # Seed: a copy of the user's save (logs/save_backup_postboss, git-ignored). Despite the name, Continue loads the
-# checkpoint in the Notre Dame galleries (no enemy in 4 min of manual play, session play1), not the Hyde fight or the state after it.
+# checkpoint at the start of the Hyde fight (screenshots of run 261204-034257-continue-save-try2: cutscene, attack tutorial, HYDE bar), not the state after it. NOTE: its `gameplay` milestone (xam15_30.xib) is also opened by the title menu's backdrop, so it does not prove gameplay; the screenshots do.
 # The harness copies it into the run's own RECOMP_SAVE_DIR; the real save is never touched.
 # First real attempt (run 261204-033603-continue-postboss-try1): "Continue" loads the Notre Dame checkpoint
 # (gameplay bank xam15_30.xib), and any extra Start press PAUSES the game for the rest of the run.

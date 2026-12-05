@@ -15,6 +15,7 @@ the last drawn target and getting presented; the exe now presents the last scree
 """
 
 evidence = [
+  "2026-12-04: the user's \"all shadows are broken\" at 2x is a DIFFERENT bug: VH-011 (scaled shadow map). VH-006 (flicker in motion, at 1x) is untouched by it",
   "logs/harness/evidence/vh006-mission1-shadows-user.png (johnatan, 2026-12-04, mission 1 village, window 2560x1440): jagged shadow/ground edge at the wall boundary, blocky patches on the coat, dotted pattern on the ground. The session ran at internal scale 1x (log: 'internal scale 1x'), i.e. 640x480 stretched, so the shadow map is also at its original size",
   "session p1204_1907: `offscreen-last flips` was 0 in all 146 samples -> the present-wrong-target theory does not explain what he saw",
   "scenario mission1-save, run 261204-224054-mission1-save-second (COMPLETED): standing still in the village, frame-to-frame difference on ground and wall is 0.00 -> no flicker on a static view; the flicker needs motion/camera change",

@@ -197,13 +197,27 @@ def cmd_audio(a):
     print(audio.render(audio.analyze(a.wav, a.thr)))
 
 
+def _kv(items):
+    out = {}
+    for it in items or []:
+        if "=" not in it:
+            raise SystemExit(f"--set wants NAME=VALUE, got {it!r}")
+        k, v = it.split("=", 1)
+        out[k] = v
+    return out
+
+
 def cmd_play(a):
-    return session.play(a.save_as, seed=a.seed, profile=a.profile)
+    env = _kv(a.set)
+    if a.res:
+        env.setdefault("VH_RES", a.res)
+    return session.play(a.save_as, seed=a.seed, profile=a.profile, extra_env=env)
 
 
 def cmd_session(a):
     if a.sub == "start":
-        st = session.start(a.name, seed=a.seed, profile=a.profile, exe=Path(a.exe) if a.exe else None)
+        st = session.start(a.name, seed=a.seed, profile=a.profile, exe=Path(a.exe) if a.exe else None,
+                           extra_env=_kv(a.set))
         print(f"session {a.name} started, pid {st['pid']} (save isolated under logs/harness/sessions/{a.name}/save)")
     elif a.sub == "press":
         print(f"queued {session.press(a.name, a.buttons)} press(es)")
@@ -284,6 +298,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
     pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")
     pl.add_argument("--profile", default="dev")
+    pl.add_argument("--res", help="internal render resolution: 480p 720p 1080p 1440p 4k (VH_RES; whole scales of 480 lines, max 6x)")
+    pl.add_argument("--set", action="append", metavar="NAME=VALUE", help="extra RECOMP_/VH_/XBOX_ variable (repeatable)")
     pl.set_defaults(fn=cmd_play)
     se = sub.add_parser("session", help="keep a real game alive and drive it by hand (to produce checkpoints)")
     ss = se.add_subparsers(dest="sub", required=True)
@@ -292,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     s1.add_argument("--seed", help="repo folder holding a save to COPY into the session's own save dir")
     s1.add_argument("--profile", default="dev")
     s1.add_argument("--exe")
+    s1.add_argument("--set", action="append", metavar="NAME=VALUE", help="extra RECOMP_/VH_/XBOX_ variable (repeatable)")
     s2 = ss.add_parser("press")
     s2.add_argument("name")
     s2.add_argument("buttons", nargs="+", help="e.g. a:200 lup:2000 start")

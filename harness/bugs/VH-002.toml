@@ -22,7 +22,7 @@ hypothesis = "HYPOTHESIS: downstream of the USB-model memory corruption (VH-007)
 
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
-repro_gap = "Needs the state AFTER Hyde dies. continue-save loads an early Notre Dame checkpoint (health bar low, no enemy met in 4 min of manual play, session play1) and nothing in it reaches Hyde. Add a scenario that wins the fight (or a save taken after it) before this can be verified."
+repro_gap = "Needs the state AFTER Hyde dies. continue-save reaches the START of the Hyde fight (cutscene, attack tutorial, HYDE health bar at ~190 s; run 261204-034257-continue-save-try2 screenshots) but the monkey input does not win the fight, so the state after Hyde dies is never reached. Add a scenario that wins the fight (or a save taken after it) before this can be verified."
 
 [[detector]]
 id = "max_opens_per_file"

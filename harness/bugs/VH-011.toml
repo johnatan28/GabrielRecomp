@@ -1,0 +1,42 @@
+id = "VH-011"
+title = "Internal scale >= 2x turns the ground shadows solid black (hatched edges)"
+status = "verified"
+area = "gpu"
+reported = "2026-12-04"
+reported_by = "johnatan (2x HD shortcut, mission 1 village)"
+needs_human = false
+
+symptom = """
+With VH_SCALE=2 (shortcut "Van Helsing - Jogar 2x HD") textures are sharper but about a third of the village ground is
+solid black with hatched/jagged edges, instead of soft shadows. At 1x the same place is normal.
+"""
+
+evidence = [
+  "johnatan's two screenshots, 2026-12-04 20:27 (mission 1 village, 2x)",
+  "harness A/B in the same village spot, human-style session (two Starts), 1280x960 shots: 1x -> 0.1% near-black in the lower 45% of the frame; 2x -> 35.4%; 2x with VH_NO_READBACK=1 -> 35.3%; 2x with VH_NO_RC=1 -> 35.4%; 2x with RECOMP_VSH_CPU=1 -> 33-35%; 2x with VH_SCALE_MIN=256 (targets under 256 px stay 1x) -> 0.2%",
+]
+
+hypothesis = "A SIDE EFFECT OF THE SAME CAUSE: with the small targets scaled, fps also collapsed (hd2raw p10 21 fps vs 47 fixed, mission1-save runs 261205-000713 vs -001037). FOUND BY BISECTION, NOT EXPLAINED: scaling the small render target (the game's 126x126 shadow map) is what breaks it; readback, the combiner path and the vertex-shader path are not involved. Workaround: targets smaller than VH_SCALE_MIN (default 256) stay 1x, so shadows keep the original resolution at any scale. The root cause (why a 252x252 shadow map samples as black) is unknown, and until it is found the shadows cannot be sharpened with the rest of the image."
+
+repro_scenario = "shadow-still"
+control_gap = "control = profile hd2raw (VH_SCALE=2, VH_SCALE_MIN=0), run with `vh.py bug verify VH-011 --profile hd2raw`; verifying run = default `hd2`"
+
+[[detector]]
+id = "screenshot_black_floor"
+from_s = 70
+max_pct = 5
+agg = "median"
+
+[[history]]
+at = "2026-12-05T00:52:34+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "workaround VH_SCALE_MIN=256 in src/gpu/d3d11_backend.c (uncommitted, in the working tree together with the user's present_dump edits): targets under 256 px stay 1x; root cause unknown"
+
+[[history]]
+at = "2026-12-05T00:52:35+00:00"
+from = "fix-unverified"
+to = "verified"
+run = "261205-005029-shadow-still-vh011-fixed2x"
+control = "261205-004621-shadow-still-vh011-control"
+reason = "control: hd2raw (VH_SCALE_MIN=0) fails screenshot_black_floor, median 13.7%; fixed: hd2 passes, median 0.1%, same scenario shadow-still, same exe. Verifies the symptom is gone, NOT that shadows are sharper at 2x"

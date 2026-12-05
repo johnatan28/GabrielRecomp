@@ -31,13 +31,14 @@ class Ctx:
     def __init__(self, ended_by: str | None = None, exit_code: int | None = None,
                  duration_s: float | None = None, planned_s: float | None = None,
                  screenshots: list[Path] | None = None, baseline: dict | None = None,
-                 exe_stale: bool | None = None):
+                 exe_stale: bool | None = None, audio: dict | None = None):
         self.ended_by = ended_by          # "duration" | "exit" | "stalled" | "timeout" | None (ad-hoc log)
         self.exit_code = exit_code
         self.duration_s = duration_s
         self.planned_s = planned_s
         self.screenshots = screenshots or []
         self.baseline = baseline
+        self.audio = audio                # vhlib.audio.analyze() of the run's WAV, when the scenario captured one
         self.exe_stale = exe_stale
 
 
@@ -230,6 +231,54 @@ def c_screenshot_not_black(f, p, ctx):
     return _r(PASS, f"{len(means)} screenshots, mean brightness {min(m for _, m in means)}..{best}", means=means)
 
 
+def c_audio_one_ear(f, p, ctx):
+    """No stretch where one channel of the APU's final mix is noisy (isolated clicks) while the other is clean."""
+    if ctx.audio is None:
+        return _r(BLOCKED, "no WAV captured (profile audio + RECOMP_AUDIO_WAV={run}/audio.wav)")
+    bad = ctx.audio["asymmetric"]
+    if bad:
+        txt = ", ".join(f"{a['channel']} {a['from_s']}-{a['to_s']}s ({a['clicks']} clicks)" for a in bad[:4])
+        return _r(FAIL, f"one-ear crackle candidates: {txt}", stretches=bad)
+    c = ctx.audio["channels"]
+    return _r(PASS, f"no one-ear crackle in {ctx.audio['duration_s']} s of audio (clicks L {c['L']['clicks']}, R {c['R']['clicks']})")
+
+
+def c_screenshot_black_floor(f, p, ctx):
+    """Broken shadows paint big pure-black areas on the ground (internal scale > 1 once did: 35% of the lower part of the frame,
+    against ~0.1% when healthy). Looks only at shots taken from `from_s` seconds on (earlier ones are menus/loading) and
+    only at the band y0..y1 of the frame (default 50-72%).
+
+    ONLY RELIABLE ON A STILL SCENE (no random input): on a monkey run a fade-in, a dialogue box or the death screen are also big
+    black areas and gave false FAILs (measured: healthy runs up to 58%). On a fixed spot healthy is <=1.3% and the broken 2x is
+    18-45%, so use agg = "median" over several shots (one fade cannot decide it)."""
+    if not ctx.screenshots:
+        return _r(BLOCKED, "no screenshots captured")
+    try:
+        from PIL import Image
+    except ImportError:
+        return _r(BLOCKED, "Pillow is not installed")
+    import re as _re
+    start, cap, lum = float(p.get("from_s", 0)), float(p.get("max_pct", 5.0)), int(p.get("black_below", 6))
+    vals = []
+    for png in ctx.screenshots:
+        m = _re.match(r"t(\d+)\.png$", Path(png).name)
+        if m and int(m.group(1)) < start:
+            continue
+        with Image.open(png) as im:
+            g = im.convert("L")
+            w, h = g.size
+            low = g.crop((0, int(h * float(p.get("y0", 0.50))), w, int(h * float(p.get("y1", 0.72))))).histogram()
+            vals.append((Path(png).name, round(100.0 * sum(low[:lum]) / max(1, sum(low)), 1)))
+    if not vals:
+        return _r(BLOCKED, f"no screenshot taken at or after {start:.0f}s")
+    pcts = sorted(v for _, v in vals)
+    agg = p.get("agg", "max")
+    worst = pcts[len(pcts) // 2] if agg == "median" else pcts[-1]
+    if worst > cap:
+        return _r(FAIL, f"near-black ground {agg} {worst}% of the band (limit {cap}%): {vals}", values=vals)
+    return _r(PASS, f"near-black ground {agg} {worst}% over {len(vals)} shots (limit {cap}%)", values=vals)
+
+
 def c_screenshot_edge_clean(f, p, ctx):
     """Frame-edge line bug: the outermost column/row must resemble the one next to it (not a stale 1-px line)."""
     if not ctx.screenshots:
@@ -302,6 +351,8 @@ CHECKS = {
     "gpu_unhandled_max": c_gpu_unhandled_max,
     "milestone": c_milestone,
     "screenshot_not_black": c_screenshot_not_black,
+    "screenshot_black_floor": c_screenshot_black_floor,
+    "audio_one_ear": c_audio_one_ear,
     "screenshot_edge_clean": c_screenshot_edge_clean,
     "fps_regression": c_fps_regression,
     "exe_fresh": c_exe_fresh,

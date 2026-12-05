@@ -6,10 +6,12 @@ stall_secs = 90
 # Seed: johnatan's in-game save from the session of 2026-12-04 19:07 (git-ignored). Continue loads the village at the start of
 # mission 1 (snow, Van Helsing in the street; screenshot of session chk). The harness copies it into the run's own RECOMP_SAVE_DIR.
 save_seed = "logs/save_backup_play_1204_1907"
-# One Start: skips the intro movie and picks the highlighted "Continue".
-pad = "30000:start"
+# Two Starts: the first skips the intro movie, the second picks "Continue" on the title menu.
+# (One Start leaves the run on the title menu, with the village as its backdrop: an earlier version of this scenario
+# "completed" 200 s of exactly that. The mission1-level milestone only fires once the level is really loaded.)
+pad = "30000:start,46000:start"
 # After the load, generated play: stick movement + attacks, never Start/Back (see vhlib/pad.py).
-pad_monkey = { seed = 7, from_s = 50, to_s = 190, step_ms = 700 }
+pad_monkey = { seed = 7, from_s = 62, to_s = 190, step_ms = 700 }
 mute = true
 screenshots_at_s = [45, 70, 100, 130, 160, 190]
 
@@ -23,9 +25,10 @@ name = "checkpoint-loaded"
 regex = "(?i)\\[FILE\\] u:\\\\12e19e909c1f\\\\savedata0"
 
 [[milestone]]
-name = "mission1-level"
-# TOML literal string: no escaping, the regex is exactly what is between the quotes
-regex = '(?i)\[FILE\] d:\\data\\m01\\'
+name = "mission1-gameplay"
+# The title menu already loads the village level as its backdrop, so the level files prove nothing. The only file a real
+# run opens beyond a menu-only run is the mission 1 music bank, when gameplay starts (checked: run ...-real vs a menu-only run).
+regex = '(?i)\[FILE\] d:\\data\\sounds\\xmu7_12\.xib'
 
 [[check]]
 id = "window_opened"
@@ -56,7 +59,7 @@ id = "milestone"
 name = "checkpoint-loaded"
 [[check]]
 id = "milestone"
-name = "mission1-level"
+name = "mission1-gameplay"
 [[check]]
 id = "no_offscreen_present"
 [[check]]

@@ -23,7 +23,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import __version__, checks, pad
+from . import __version__, audio, checks, pad
 from .common import (DEFAULT_EXE, HARNESS, ROOT, RUNS, HarnessError, append_ledger, filter_env,
                      git_state, load_toml, read_json, rel, safe_id, sha256_file, utc_now, write_json)
 from .logparse import parse_file
@@ -110,6 +110,7 @@ def build_env(scn: dict, profile: str | None, save_dir: Path, host: Mapping[str,
     if scn.get("mute"):
         env["RECOMP_HEADLESS"] = "1"
     env["RECOMP_SAVE_DIR"] = str(save_dir)
+    env = {k: v.replace("{run}", str(save_dir.parent)) for k, v in env.items()}   # e.g. RECOMP_AUDIO_WAV = "{run}\audio.wav"
     return env
 
 
@@ -342,8 +343,17 @@ def run_scenario(scn_name: str, *, profile: str | None = None, exe: Path | None 
     facts = parse_file(log_path, ms)
     specs = list(scn.get("check", [])) + extra_checks
     base = load_baseline(scn["id"])
+    audio_res = None
+    wav = run_dir / "audio.wav"
+    if wav.exists() and wav.stat().st_size > 44:
+        try:
+            audio_res = audio.analyze(wav)
+            (run_dir / "audio_report.txt").write_text(audio.render(audio_res) + chr(10), encoding="utf-8")
+            manifest["audio"] = {k: audio_res[k] for k in ("duration_s", "channels", "asymmetric")}
+        except (ValueError, OSError, EOFError) as e:      # truncated WAV after a kill etc.
+            manifest["audio"] = {"error": str(e)}
     ctx = checks.Ctx(ended_by=ended_by, exit_code=exit_code, duration_s=dur, planned_s=planned,
-                     screenshots=taken, baseline=base, exe_stale=manifest["exe"].get("stale"))
+                     screenshots=taken, baseline=base, exe_stale=manifest["exe"].get("stale"), audio=audio_res)
     results = checks.evaluate(facts, specs, ctx)
     verdict = checks.verdict(results, cancelled)
     if verdict == "COMPLETED" and manifest["exe"].get("stale"):

@@ -1,0 +1,65 @@
+id = "shadow-still"
+description = "Village at the start of mission 1, NO random input, screenshots at fixed times: the still scene makes the ground-shadow check deterministic (broken 2x = 18-45% near-black, healthy <= 1.3%). Home of VH-011"
+profile = "dev"
+duration_s = 110
+stall_secs = 90
+# Seed: johnatan's in-game save from the session of 2026-12-04 19:07 (git-ignored). Continue loads the village at the start of
+# mission 1 (snow, Van Helsing in the street; screenshot of session chk). The harness copies it into the run's own RECOMP_SAVE_DIR.
+save_seed = "logs/save_backup_play_1204_1907"
+# Two Starts: the first skips the intro movie, the second picks "Continue" on the title menu.
+# (One Start leaves the run on the title menu, with the village as its backdrop: an earlier version of this scenario
+# "completed" 200 s of exactly that.) Standing still, the level opens NO music bank in 110 s, so there is no file-based
+# "gameplay" milestone here: the proof it is not the menu is the screenshots (village, player standing, no menu text;
+# runs 261205-001929 broken vs 261205-002122 fixed) and the milestone checkpoint-loaded below.
+pad = "30000:start,46000:start"
+mute = true
+screenshots_at_s = [75, 85, 95, 105]
+
+[[milestone]]
+name = "window"
+regex = "\\[FBWIN\\] framebuffer window open"
+
+[[milestone]]
+name = "checkpoint-loaded"
+# the save's slots are opened when Continue is chosen
+regex = "(?i)\\[FILE\\] u:\\\\12e19e909c1f\\\\savedata0"
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_wild_icall"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "unimpl_known"
+[[check]]
+id = "failed_opens_known"
+[[check]]
+id = "max_opens_per_file"
+value = 400
+ignore = ["\\device\\harddisk0", "t:\\", "u:\\"]
+[[check]]
+id = "fps_no_stall"
+below = 20
+min_seconds = 20
+[[check]]
+id = "milestone"
+name = "checkpoint-loaded"
+[[check]]
+id = "no_offscreen_present"
+[[check]]
+id = "max_underruns"
+value = 10
+[[check]]
+id = "screenshot_not_black"
+[[check]]
+id = "screenshot_black_floor"
+from_s = 70
+max_pct = 5
+agg = "median"

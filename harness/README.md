@@ -87,7 +87,7 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
 
 - `scenarios/*.toml`: `duration_s`, `profile`, `pad`, `pad_monkey`, `save_seed`, `mute`, `screenshots_at_s`,
   `[[milestone]]` (name + log regex), `[[check]]`. Validated before running. Current: `boot-menu` (cold boot to the title
-  menu, fresh save), `continue-save` (Continue from the saved checkpoint = an early Notre Dame gallery, then 190 s of monkey play; reaches the
+  menu, fresh save), `continue-save` (Continue from the saved checkpoint = the START of the Hyde fight (cutscene at ~70-130 s, attack tutorial ~160 s, HYDE bar ~190 s: see the run screenshots), then 190 s of monkey play that does not win it; reaches the
   title -> level sound transition, so it exercises the code path where VH-007 used to show up).
 - `profiles.toml`: env sets. `dev` = `scripts/run-dev.bat`; `player` = no switches (what a double-click does); `perf`, `audio`, `hang`; `nofix` = control for VH-007 (old exe only).
   Changing a profile changes what every scenario measures.
@@ -107,7 +107,7 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
 beside another game); `session press NAME lup:2000 a:200 ...` feeds `RECOMP_PAD_LIVE`; `session shot NAME` captures the window
 (restoring it if it opened minimized, without stealing focus); `session status NAME`; `session stop NAME [--save-as save_backup_Y]`
 copies the session's save to `logs/` (never overwrites). A session is a tool, not evidence: no verdict, no manifest.
-Blind play is slow: one screenshot per move, fixed camera cuts. A 4-minute seeded monkey sequence in the galleries met no enemy.
+Blind play is slow: one screenshot per move, fixed camera cuts. Do not trust a session summary you did not see: the image-analysis step can return nothing; look at the shots.
 
 **Jogar de verdade:** o atalho `Van Helsing - Jogar` na area de trabalho (`harness/play.bat`, = `vh.py play`) abre o jogo com
 som, save isolado copiado de `logs/save_backup_postboss` (`--seed` troca) e, ao fechar a janela do jogo, imprime o resumo da
@@ -119,6 +119,13 @@ panoramizado de um lado so tem a mesma assinatura.
 
 **Escala interna:** perfis `hd2`/`hd3` (`VH_SCALE` 2/3). `vh.py play --profile hd2` joga em 2x; atalho "Van Helsing - Jogar 2x HD".
 Cenario `mission1-save` (vila da missao 1, seed = save do johnatan de 2026-12-04) e a base dos checks de sombra/audio da missao 1.
+
+**Cenarios da missao 1** (save do johnatan de 2026-12-04, Continue = vila): `shadow-still` (sem input, 110 s: check de sombra
+deterministico, `screenshot_black_floor` com mediana), `mission1-save` (input aleatorio: o personagem pode morrer, entao nao
+use checagem de preto), `mission1-audio` (mission1-save + WAV do mix + `audio_one_ear` + monitor de anel), `intro-audio`
+(filme de intro inteiro + WAV). Perfis: `hd2`, `hd3`, `hd2raw` (controle do bug 2x), `res1080`, `audionh` (HRTF off).
+Atalhos: "Jogar", "Jogar 2x HD", "Escolher resolucao" (`play_menu.bat`). `vh.py session start --set VAR=1` / `play --set` /
+`play --res 1080p` passam variaveis RECOMP_/VH_/XBOX_ para o jogo.
 
 ## What this does NOT prove
 

@@ -1,0 +1,34 @@
+id = "intro-audio"
+description = "cold boot, fresh save, NO input: logos -> the intro movie (gameintro.XMV) plays to the end; the APU mix is dumped and checked per channel. Movies are the first suspect for the right-ear crackle (VH-005): cutscenes are likely XMV too"
+profile = "audio"
+duration_s = 130
+stall_secs = 90
+mute = true
+screenshots_at_s = [60, 90, 120]
+
+[env]
+RECOMP_AUDIO_WAV = '{run}/audio.wav'
+
+[[milestone]]
+name = "window"
+regex = '\[FBWIN\] framebuffer window open'
+
+[[milestone]]
+name = "intro-movie"
+regex = '(?i)\[FILE\] d:\\data\\movies\\gameintro\.xmv'
+
+[[check]]
+id = "window_opened"
+[[check]]
+id = "no_crash"
+[[check]]
+id = "no_bugcheck"
+[[check]]
+id = "no_hang"
+[[check]]
+id = "survives_duration"
+[[check]]
+id = "milestone"
+name = "intro-movie"
+[[check]]
+id = "audio_one_ear"

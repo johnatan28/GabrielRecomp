@@ -47,3 +47,17 @@ Scenario `mission1-save` (village at the start of mission 1, seed = Johnatan's o
   "Van Helsing - Jogar 2x HD" (`vh.py play --profile hd2`).
 - Shadows at 1x are the likely cause of the blocky shadow edges in his screenshot (the session ran at 1x). 2x/3x enlarge the 126x126
   shadow-map too, but only to 252/378 px: sharper, not sharp.
+
+
+## 2026-12-05: the 2x shadows, and what changed in the exe
+
+Johnatan played the "2x HD" shortcut: textures good, **all ground shadows solid black with hatched edges** (VH-011).
+- Cause found by bisection in the same village spot (near-black share of the lower frame: 1x 0.1%, 2x 35%, 2x with no readback 35%,
+  2x with the old combiner path 35%, 2x with CPU vertex shaders 33-35%, **2x with targets under 256 px kept at 1x 0.2%**): scaling
+  the game's 126x126 shadow-map target breaks it. Why a 252x252 shadow map samples as black is not understood yet.
+- Workaround in `src/gpu/d3d11_backend.c`: `VH_SCALE_MIN` (default 256, 0 = scale everything): a target smaller than that on both
+  sides stays 1x. Shadows therefore keep the original resolution at any scale; everything else is scaled.
+- Side effect of the bug: fps collapsed too (control p10 21 fps vs 47 fixed in the monkey runs).
+- New: `VH_RES=720p|1080p|1440p|4k` (whole scales of 480 lines, 6x max = 3840x2880) next to `VH_SCALE=1..6`. Desktop shortcut
+  "Van Helsing - Escolher resolucao" asks for it. The window itself is already resizable and letterboxed 4:3; F11 = borderless.
+- Not done: sharper shadows (needs the root cause above), widescreen.

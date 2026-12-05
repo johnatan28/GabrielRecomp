@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -175,3 +176,49 @@ class Screenshots(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlackFloor(unittest.TestCase):
+    def shots(self, tmp, pct_black, names=("t0045.png", "t0070.png", "t0100.png")):
+        from PIL import Image
+        out = []
+        for n in names:
+            im = Image.new("RGB", (100, 100), (90, 90, 90))
+            for y in range(50, 50 + int(22 * pct_black / 100.0)):          # inside the default band 50-72%
+                for x in range(100):
+                    im.putpixel((x, y), (0, 0, 0))
+            p = Path(tmp) / n
+            im.save(p)
+            out.append(p)
+        return out
+
+    def run_check(self, tmp, pct, **p):
+        shots = self.shots(tmp, pct)
+        return checks.CHECKS["screenshot_black_floor"]({}, p, checks.Ctx(screenshots=shots))
+
+    def test_healthy_ground_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_check(d, 0, from_s=70)["state"], checks.PASS)
+
+    def test_big_black_ground_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_check(d, 35, from_s=70, max_pct=5)["state"], checks.FAIL)
+
+    def test_median_ignores_one_black_fade_but_not_a_broken_scene(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            shots = self.shots(d, 0, names=("t0075.png", "t0085.png", "t0095.png"))
+            Image.new("RGB", (100, 100), (0, 0, 0)).save(shots[0])          # a fade-in on the first shot only
+            ok = checks.CHECKS["screenshot_black_floor"]({}, {"from_s": 70, "agg": "median"}, checks.Ctx(screenshots=shots))
+            self.assertEqual(ok["state"], checks.PASS)
+            mx = checks.CHECKS["screenshot_black_floor"]({}, {"from_s": 70}, checks.Ctx(screenshots=shots))
+            self.assertEqual(mx["state"], checks.FAIL)                      # max would have cried wolf
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_check(d, 35, from_s=70, agg="median")["state"], checks.FAIL)
+
+    def test_early_shots_are_ignored_and_none_left_is_blocked(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_check(d, 90, from_s=500)["state"], checks.BLOCKED)
+            self.assertEqual(self.run_check(d, 90, from_s=100)["state"], checks.FAIL)   # only t0100 counts
+
+
