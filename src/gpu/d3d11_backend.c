@@ -646,6 +646,21 @@ static unsigned    s_clock;
 static uint32_t   *s_conv;       /* conversion scratch */
 static size_t      s_conv_cap;
 
+/* Per-frame render-to-texture counters, printed as [RTT] for every frame VH_PRESENT_DUMP writes (so each dumped
+ * frame has a line saying how the small targets -- the 126x126 shadow map -- were drawn and sampled). */
+static unsigned s_f_small_draws, s_f_rtt_small, s_f_rtt_feedback, s_f_evicted_tex, s_f_small_new, s_f_small_reup;
+static uint32_t s_f_small_va;
+static uint32_t s_evicted_va[16];
+static int s_rtt_log = -1;              /* VH_RTT_LOG=N: first N small-target creations / samples, with shapes */
+static int s_dump_on;                   /* the VH_PRESENT_DUMP flag existed at the last present */
+static int rtt_log(void)
+{
+    if (!s_dump_on) return 0;
+    if (s_rtt_log < 0) { const char *e = getenv("VH_RTT_LOG"); s_rtt_log = e ? atoi(e) : 0; }
+    return s_rtt_log > 0 ? s_rtt_log-- : 0;
+}
+static unsigned s_evicted_n;
+
 static uint32_t *scratch(size_t px)
 {
     if (px > s_conv_cap) {
@@ -843,6 +858,7 @@ static void target_readback(Target *t, int sync)
 
 static void target_free(Target *t)
 {
+    if (t->tex && t->va) s_evicted_va[s_evicted_n++ & 15] = t->va;
     if (t->srv) ID3D11ShaderResourceView_Release(t->srv);
     if (t->rtv) ID3D11RenderTargetView_Release(t->rtv);
     if (t->tex) ID3D11Texture2D_Release(t->tex);
@@ -858,20 +874,49 @@ static Target *target_find(uint32_t va)
     return NULL;
 }
 
+/* Same memory, slightly different size: Van Helsing sets its shadow map (808F8000, pitch 512) up as 128x128 to
+ * clear it and as 126x126 to draw into it (a 1-pixel border), every frame. As two targets, each switch destroyed the
+ * other and re-created it from stale guest memory: the clear was lost and the shadow was drawn over old contents
+ * (the flickering / broken shadows). On the console it is one surface. Within VH_MERGE_PX (default 8, 0 = off)
+ * pixels, same address, pitch and format, one target of the larger size serves both. */
+static int same_surface(const Target *c, const Nv2aSurface *s)
+{
+    static int px = -1;
+    uint32_t dw, dh;
+    if (px < 0) { const char *e = getenv("VH_MERGE_PX"); px = e ? atoi(e) : 8; }
+    if (c->va != s->color_va || c->pitch != s->pitch || c->bpp != s->bytes_per_pixel) return 0;
+    if (c->w == s->width && c->h == s->height) return 1;
+    if (!px) return 0;
+    dw = c->w > s->width ? c->w - s->width : s->width - c->w;
+    dh = c->h > s->height ? c->h - s->height : s->height - c->h;
+    return dw <= (uint32_t)px && dh <= (uint32_t)px;
+}
+
 static Target *target_get(const Nv2aSurface *s)
 {
     Target *t = NULL, *lru = &s_rt[0];
+    uint32_t want_w = s->width, want_h = s->height;
     int i;
     for (i = 0; i < MAX_TARGETS; i++) {
         Target *c = &s_rt[i];
-        if (c->tex && c->va == s->color_va && c->w == s->width && c->h == s->height
-            && c->pitch == s->pitch && c->bpp == s->bytes_per_pixel) { t = c; break; }
+        if (c->tex && same_surface(c, s)) {
+            if (c->w >= s->width && c->h >= s->height) { t = c; break; }
+            /* the existing one is the smaller: re-create once at the larger size of both */
+            if (c->w > want_w) want_w = c->w;
+            if (c->h > want_h) want_h = c->h;
+            continue;
+        }
         if (!c->tex) { lru = c; }
         else if (lru->tex && c->last_use < lru->last_use) lru = c;
     }
     if (!t) {
         D3D11_TEXTURE2D_DESC d;
         Target *old = target_find(s->color_va);   /* same address, new shape */
+        if (s->width < 256 && rtt_log())
+            fprintf(stderr, "[RTT] new target %08X %ux%u pitch %u bpp %u (replacing %s %ux%u pitch %u bpp %u)\n",
+                    s->color_va, s->width, s->height, s->pitch, s->bytes_per_pixel,
+                    old ? "same-address" : "lru", old ? old->w : lru->w, old ? old->h : lru->h,
+                    old ? old->pitch : lru->pitch, old ? old->bpp : lru->bpp);
         if (old) lru = old;
         if (lru == s_bound_rt) s_bound_rt = NULL;
         if (lru == s_last_drawn) s_last_drawn = NULL;
@@ -879,8 +924,8 @@ static Target *target_get(const Nv2aSurface *s)
         target_free(lru);
         t = lru;
         memset(&d, 0, sizeof d);
-        t->sc = scale_for(s->width, s->height);
-        d.Width = s->width * t->sc; d.Height = s->height * t->sc;
+        t->sc = scale_for(want_w, want_h);
+        d.Width = want_w * t->sc; d.Height = want_h * t->sc;
         d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
@@ -891,13 +936,15 @@ static Target *target_get(const Nv2aSurface *s)
         }
         ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->rtv);
         ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
-        t->va = s->color_va; t->w = s->width; t->h = s->height;
+        t->va = s->color_va; t->w = want_w; t->h = want_h;
         t->pitch = s->pitch; t->bpp = s->bytes_per_pixel;
         t->gen = ++s_target_gen;
+        if (t->w < 256) s_f_small_new++;
         target_upload(t);
     } else if (t != s_bound_rt && sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
         /* the guest wrote it behind our back -- checked when the target is
          * (re)bound, not on every draw into the target already bound */
+        if (t->w < 256) s_f_small_reup++;
         target_upload(t);
     }
     t->last_use = ++s_clock;
@@ -948,7 +995,7 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
         return 0;
     t = target_get(s);
     if (!t) return 0;
-    z = depth_get(zeta_va, s->width, s->height);
+    z = depth_get(zeta_va, t->w, t->h);          /* the target's real size (same_surface may have merged 126 into 128) */
     if (t != s_bound_rt || z != s_bound_zt) {
         D3D11_VIEWPORT vp = { 0, 0, (float)(t->w * t->sc), (float)(t->h * t->sc), 0, 1 };
         ID3D11ShaderResourceView *none = NULL;
@@ -1009,9 +1056,23 @@ static ID3D11ShaderResourceView *texture_srv(const Nv2aTexture *t)
     Target *rt = target_find(t->offset);
 
     if (rt) {                                    /* render-to-texture */
-        if (rt == s_bound_rt) return NULL;      /* feedback: sample nothing */
+        if (rt == s_bound_rt) {                  /* feedback: sample nothing */
+            s_f_rtt_feedback++;
+            if (rt->w < 256 && rtt_log())
+                fprintf(stderr, "[RTT] feedback %08X as tex %ux%u fmt %02X while drawing it\n", t->offset, t->width, t->height, t->color);
+            return NULL;
+        }
+        if (rt->w < 256) {
+            s_f_rtt_small++; s_f_small_va = rt->va;
+            if (rtt_log())
+                fprintf(stderr, "[RTT] sample %08X as tex %ux%u fmt %02X pitch %u texel_coords %u -> target %ux%u pitch %u%s\n",
+                        t->offset, t->width, t->height, t->color, t->pitch, t->texel_coords, rt->w, rt->h, rt->pitch,
+                        rt == s_bound_rt ? " (BOUND)" : "");
+        }
         return rt->srv;
     }
+    for (i = 0; i < 16; i++)
+        if (s_evicted_va[i] && s_evicted_va[i] == t->offset) { s_f_evicted_tex++; break; }
     if (!t->width || !t->height || t->width > 4096 || t->height > 4096)
         return NULL;
     {
@@ -1780,6 +1841,7 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         done += n;
     }
 done_draw:
+    if (s_bound_rt && s_bound_rt->w < 256) { s_f_small_draws++; s_f_small_va = s_bound_rt->va; }
     s_last_drawn = s_bound_rt;
     if (s_bound_rt && s_bound_rt->w >= s_screen_w) {
         s_screen_w = s_bound_rt->w;
@@ -1886,7 +1948,7 @@ static int presenter_ready(void)
  * shows (at its internal scale), plus its va -- what the player saw, frame by frame.
  * The toolkit's RECOMP_FB_DUMP_FLIPS reads guest memory, which the async
  * readback fills one flip late, so its sequences flicker on their own. */
-static void present_dump(const Target *t)
+static int present_dump(const Target *t)
 {
     static const char *flag = (const char *)-1;
     static ID3D11Texture2D *st;
@@ -1898,9 +1960,10 @@ static void present_dump(const Target *t)
     UINT y;
 
     if (flag == (const char *)-1) flag = getenv("VH_PRESENT_DUMP");
-    if (!flag) return;
+    if (!flag) return 0;
     f = fopen(flag, "rb");
-    if (!f) return;
+    s_dump_on = f != NULL;
+    if (!f) return 0;
     fclose(f);
     if (!st || sw != t->w * t->sc || sh != t->h * t->sc) {
         D3D11_TEXTURE2D_DESC d;
@@ -1910,11 +1973,13 @@ static void present_dump(const Target *t)
         d.Width = t->w * t->sc; d.Height = t->h * t->sc; d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &st))) return;
+        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &st))) return 0;
         sw = t->w * t->sc; sh = t->h * t->sc;
     }
     ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)st, (ID3D11Resource *)t->tex);
-    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) return;
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) return 0;
+    fprintf(stderr, "[RTT] dump %05u: small-target draws %u, sampled %u, feedback %u, evicted-addr tex %u, small new %u, small re-upload %u, va %08X\n",
+            n, s_f_small_draws, s_f_rtt_small, s_f_rtt_feedback, s_f_evicted_tex, s_f_small_new, s_f_small_reup, s_f_small_va);
     snprintf(path, sizeof path, "%s_%05u_%08X.bmp", flag, n++, t->va);
     f = fopen(path, "wb");
     if (f) {
@@ -1929,6 +1994,7 @@ static void present_dump(const Target *t)
         fclose(f);
     }
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)st, 0);
+    return 1;
 }
 
 /* VH_ASPECT: how the 4:3 frame fills a window of another shape.
@@ -2013,6 +2079,7 @@ static void be_present_sync(void)
         present_dump(t);
         present_frame(t);
     }
+    s_f_small_draws = s_f_rtt_small = s_f_rtt_feedback = s_f_evicted_tex = s_f_small_new = s_f_small_reup = 0;
     s_t_sync += qpc() - t0;
 }
 
