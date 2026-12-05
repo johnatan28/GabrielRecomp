@@ -18,6 +18,8 @@ screenshots_at_s = [45, 70, 100, 130, 160, 190]
 
 [env]
 RECOMP_AUDIO_WAV = '{run}/audio.wav'
+# what XAudio2 really handed to the speakers (raw s16 stereo 48 kHz), to compare with the mix above
+RECOMP_AUDIO_DEV_RAW = '{run}/dev.raw'
 RECOMP_APU_RING = "1"
 
 [[milestone]]
