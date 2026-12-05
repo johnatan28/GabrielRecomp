@@ -24,7 +24,7 @@
  *     (asynchronous: no GPU stall), so frame dumps and any guest code reading
  *     the frame see it. A surface the guest changed behind our back (hash
  *     differs from our last readback) is uploaded on bind.
- *   - VH_SCALE=N (1-4, default 1 = original 640x480) renders every surface at
+ *   - VH_SCALE=N (1-6, default 1 = original 640x480; or VH_RES=720p|1080p|1440p|4k) renders every surface at
  *     N times its size; readback downsamples, uploads upsample.
  *
  * Switches: VH_PRESENT=toolkit leaves presentation to the toolkit window
@@ -96,6 +96,13 @@ static ID3D11VertexShader  *s_blit_vs;
 static ID3D11PixelShader   *s_blit_ps;
 static ID3D11SamplerState  *s_blit_linear, *s_blit_point;
 static UINT                 s_scale = 1;      /* VH_SCALE */
+static UINT                 s_scale_min = 0;  /* VH_SCALE_MIN (default 256, 0 = scale everything): targets smaller than this (both sides) stay 1x */
+
+/* Internal scale of a target of this guest size. */
+static UINT scale_for(uint32_t w, uint32_t h)
+{
+    return (s_scale_min && w < s_scale_min && h < s_scale_min) ? 1u : s_scale;
+}
 
 #define VB_BYTES (8u << 20)
 
@@ -542,8 +549,17 @@ static int device_up(void)
     }
     {
         const char *e = getenv("VH_SCALE");
-        int n = e ? atoi(e) : 1;
-        s_scale = (UINT)(n >= 1 && n <= 4 ? n : 1);
+        int n = e ? atoi(e) : 0;
+        if (n <= 0) {   /* VH_RES=480|720|1080|1440|2160 (or 720p, 4k): smallest whole scale of 480 lines that covers it */
+            const char *r = getenv("VH_RES");
+            int h = r ? atoi(r) : 0;
+            if (r && (r[0] == '4' || r[0] == '8') && (r[1] == 'k' || r[1] == 'K')) h = r[0] == '4' ? 2160 : 4320;
+            n = h > 0 ? (h + 479) / 480 : 1;
+        }
+        s_scale = (UINT)(n < 1 ? 1 : n > 6 ? 6 : n);   /* 6x = 3840x2880 */
+        e = getenv("VH_SCALE_MIN");
+        /* Default 256: the 126x126 shadow map must stay 1x -- at 2x+ the ground came out 35% solid black */
+        s_scale_min = (UINT)(e ? (atoi(e) > 0 ? atoi(e) : 0) : 256);
     }
     {
         D3D11_BUFFER_DESC bd = { VB_BYTES, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER,
@@ -574,7 +590,8 @@ static int device_up(void)
         ID3D11DeviceContext_RSSetState(s_ctx, s_rs);
     }
     s_failed = 0;
-    fprintf(stderr, "[D3D11] NV2A back end up (hardware device, internal scale %ux)\n", s_scale);
+    fprintf(stderr, "[D3D11] NV2A back end up (hardware device, internal scale %ux = %ux%u)\n", s_scale,
+            640u * s_scale, 480u * s_scale);
     return 1;
 }
 
@@ -603,6 +620,7 @@ typedef struct {
     uint64_t guest_hash;     /* hash of guest memory after our last readback/upload */
     unsigned last_use;
     unsigned gen;            /* identity across slot reuse (pending readbacks) */
+    UINT sc;                 /* internal scale of this target (scale_for) */
 } Target;
 
 typedef struct {
@@ -719,13 +737,13 @@ static void target_upload(Target *t)
             }
         }
     }
-    if (s_scale == 1) {
+    if (t->sc == 1) {
         ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)t->tex, 0, NULL,
                                               px, t->w * 4, 0);
     } else if (native_get(&s_up, t->w, t->h)) {
         ID3D11DeviceContext_UpdateSubresource(s_ctx, (ID3D11Resource *)s_up.tex, 0, NULL,
                                               px, t->w * 4, 0);
-        blit(s_up.srv, t->rtv, 0, 0, (float)(t->w * s_scale), (float)(t->h * s_scale), 1);
+        blit(s_up.srv, t->rtv, 0, 0, (float)(t->w * t->sc), (float)(t->h * t->sc), 1);
     }
     t->guest_hash = sparse_hash(t->va, surface_bytes(t));
 }
@@ -796,7 +814,7 @@ static void readback_enqueue(Readback *r, Target *t)
             return;
         r->w = t->w; r->h = t->h;
     }
-    if (s_scale == 1) {
+    if (t->sc == 1) {
         ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)r->staging, (ID3D11Resource *)t->tex);
     } else {
         if (!native_get(&s_res, t->w, t->h))
@@ -861,7 +879,8 @@ static Target *target_get(const Nv2aSurface *s)
         target_free(lru);
         t = lru;
         memset(&d, 0, sizeof d);
-        d.Width = s->width * s_scale; d.Height = s->height * s_scale;
+        t->sc = scale_for(s->width, s->height);
+        d.Width = s->width * t->sc; d.Height = s->height * t->sc;
         d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
@@ -904,7 +923,7 @@ static DepthTarget *depth_get(uint32_t va, uint32_t w, uint32_t h)
         memset(lru, 0, sizeof *lru);
         z = lru;
         memset(&d, 0, sizeof d);
-        d.Width = w * s_scale; d.Height = h * s_scale; d.MipLevels = 1; d.ArraySize = 1;
+        d.Width = w * scale_for(w, h); d.Height = h * scale_for(w, h); d.MipLevels = 1; d.ArraySize = 1;
         d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &z->tex))) {
@@ -931,7 +950,7 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
     if (!t) return 0;
     z = depth_get(zeta_va, s->width, s->height);
     if (t != s_bound_rt || z != s_bound_zt) {
-        D3D11_VIEWPORT vp = { 0, 0, (float)(t->w * s_scale), (float)(t->h * s_scale), 0, 1 };
+        D3D11_VIEWPORT vp = { 0, 0, (float)(t->w * t->sc), (float)(t->h * t->sc), 0, 1 };
         ID3D11ShaderResourceView *none = NULL;
         ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 1, &none);
         ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &t->rtv, z ? z->dsv : NULL);
@@ -1861,6 +1880,57 @@ static int presenter_ready(void)
     return 1;
 }
 
+
+/* VH_PRESENT_DUMP=<flag file>: while the file exists, every presented frame
+ * is written as <flag file>_NNNNN.bmp straight from the target the window
+ * shows (at its internal scale), plus its va -- what the player saw, frame by frame.
+ * The toolkit's RECOMP_FB_DUMP_FLIPS reads guest memory, which the async
+ * readback fills one flip late, so its sequences flicker on their own. */
+static void present_dump(const Target *t)
+{
+    static const char *flag = (const char *)-1;
+    static ID3D11Texture2D *st;
+    static UINT sw, sh;                 /* real (scaled) size of the target */
+    static unsigned n;
+    D3D11_MAPPED_SUBRESOURCE m;
+    char path[600];
+    FILE *f;
+    UINT y;
+
+    if (flag == (const char *)-1) flag = getenv("VH_PRESENT_DUMP");
+    if (!flag) return;
+    f = fopen(flag, "rb");
+    if (!f) return;
+    fclose(f);
+    if (!st || sw != t->w * t->sc || sh != t->h * t->sc) {
+        D3D11_TEXTURE2D_DESC d;
+        if (st) ID3D11Texture2D_Release(st);
+        st = NULL;
+        memset(&d, 0, sizeof d);
+        d.Width = t->w * t->sc; d.Height = t->h * t->sc; d.MipLevels = 1; d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &st))) return;
+        sw = t->w * t->sc; sh = t->h * t->sc;
+    }
+    ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)st, (ID3D11Resource *)t->tex);
+    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) return;
+    snprintf(path, sizeof path, "%s_%05u_%08X.bmp", flag, n++, t->va);
+    f = fopen(path, "wb");
+    if (f) {
+        uint32_t rowb = sw * 4, img = rowb * sh, hdr[13];
+        uint16_t bm = 0x4D42;
+        memset(hdr, 0, sizeof hdr);
+        hdr[0] = 54 + img; hdr[2] = 54; hdr[3] = 40; hdr[4] = sw; hdr[5] = sh;
+        hdr[6] = 1 | (32u << 16); hdr[8] = img;
+        fwrite(&bm, 2, 1, f); fwrite(hdr, 4, 13, f);
+        for (y = 0; y < sh; y++)
+            fwrite((uint8_t *)m.pData + (size_t)(sh - 1 - y) * m.RowPitch, 1, rowb, f);
+        fclose(f);
+    }
+    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)st, 0);
+}
+
 static void present_frame(const Target *t)
 {
     static const float black[4] = { 0, 0, 0, 1 };
@@ -1908,8 +1978,10 @@ static void be_present_sync(void)
         mode = 2;                       /* the toolkit window shows guest memory now */
     if (mode)
         target_readback(t, mode == 2);
-    if (own)
+    if (own) {
+        present_dump(t);
         present_frame(t);
+    }
     s_t_sync += qpc() - t0;
 }
 
