@@ -42,7 +42,7 @@ def _alive(pid: int) -> bool:
 
 def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | None = None,
           exe_cmd: list[str] | None = None, preflight: bool = True, sessions_dir: Path | None = None,
-          mute: bool = True, extra_env: dict | None = None) -> dict:
+          mute: bool = True, extra_env: dict | None = None, dump: bool = False) -> dict:
     d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
     if d.exists():
         raise HarnessError(f"session {name} already exists ({rel(d)}); stop it or pick another name")
@@ -75,6 +75,9 @@ def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | 
     live.write_bytes(b"")
     env = runner.build_env({"mute": mute}, profile, save)
     env["RECOMP_PAD_LIVE"] = str(live)
+    if dump:                                  # frame dump for `vh.py mark` (only written while its flag file exists)
+        (d / "dump").mkdir(exist_ok=True)
+        env["VH_PRESENT_DUMP"] = str(d / "dump" / "f")
     for k, v in (extra_env or {}).items():
         if not re.fullmatch(r"(RECOMP|VH|XBOX)_[A-Z0-9_]+", k) or k in ("RECOMP_SAVE_DIR", "RECOMP_PAD_LIVE"):
             raise HarnessError(f"--set {k}: only RECOMP_*/VH_*/XBOX_* names, and not the save dir or pad file")
@@ -164,7 +167,7 @@ def play(save_name: str | None = None, seed: str | None = "logs/save_backup_post
     the session's save as logs/save_backup_<name> (never overwriting) so scenarios can be built from it."""
     stamp = time.strftime("%m%d_%H%M")
     name = f"p{stamp}"
-    st = start(name, seed=seed if seed and (ROOT / seed).is_dir() else None, profile=profile, mute=False, extra_env=extra_env)
+    st = start(name, seed=seed if seed and (ROOT / seed).is_dir() else None, profile=profile, mute=False, extra_env=extra_env, dump=True)
     print(f"Jogo aberto (pid {st['pid']}), save isolado em logs/harness/sessions/{name}/save")
     print(f"Seed: {st['seed'] or 'nenhum (jogo novo)'}.  Seu save real nao e tocado.")
     print("Feche a janela do jogo quando terminar (ou Ctrl+C aqui). Vou resumir a sessao e guardar o save.")
@@ -177,6 +180,11 @@ def play(save_name: str | None = None, seed: str | None = "logs/save_backup_post
         print("\nCtrl+C: encerrando o jogo desta sessao.")
     print()
     print(status(name))
+    try:
+        from . import marks
+        print(marks.report(name))
+    except Exception as e:                      # a report problem must not lose the save copy below
+        print(f"(marks report failed: {e})")
     target_name = save_name or f"save_backup_play_{stamp}"
     print(stop(name, target_name))
     print(f"\nLog: logs/harness/sessions/{name}/run.log")

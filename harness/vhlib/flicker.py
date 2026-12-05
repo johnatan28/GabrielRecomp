@@ -1,0 +1,108 @@
+"""Flicker measure on the frames the game really presented (exe switch VH_PRESENT_DUMP, scale 1).
+
+The exe writes `<prefix>_<NNNNN>_<va>.bmp` for every presented frame while the flag file `<prefix>` exists. Two things go wrong
+there and neither shows in a single screenshot:
+
+ 1. the wrong target is presented for a frame: its size differs from the others (the 126x126 shadow map is the known suspect;
+    `offscreen-last flips` in the fps line counts the same thing) -> `odd_size_frames`;
+ 2. pixels blink: in frames a, b, c (consecutive) pixel p differs between a and b and between b and c, but a and c agree. Smooth
+    camera motion cannot do that (it changes a -> b -> c monotonically), a shadow that pops out for one frame can.
+    -> per-frame `blink` = share of pixels doing it.
+
+Needs Pillow + numpy (BLOCKED without them, like the screenshot checks). A measure, not a verdict: particles and fast animation
+blink too, so compare against a still scene and against the same route on a build without the suspected change.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+NAME = re.compile(r"_(\d{5})_([0-9A-Fa-f]{8})\.bmp$")
+
+
+def frames(prefix: str | Path) -> list[Path]:
+    p = Path(prefix)
+    out = []
+    for f in p.parent.glob(p.name + "_*.bmp"):
+        m = NAME.search(f.name)
+        if m:
+            out.append((int(m.group(1)), f))
+    return [f for _, f in sorted(out)]
+
+
+def analyze(paths: list[Path], thr: int = 24, band: tuple[float, float] = (0.45, 1.0)) -> dict:
+    import numpy as np
+    from PIL import Image
+
+    sizes: dict[tuple[int, int], int] = {}
+    vas: dict[str, int] = {}
+    lum = []
+    for f in paths:
+        m = NAME.search(f.name)
+        vas[m.group(2).upper() if m else "?"] = vas.get(m.group(2).upper() if m else "?", 0) + 1
+        with Image.open(f) as im:
+            sizes[im.size] = sizes.get(im.size, 0) + 1
+            lum.append(np.asarray(im.convert("L"), dtype=np.int16))
+    main = max(sizes, key=sizes.get) if sizes else None
+    same = [a for a in lum if a.shape == (main[1], main[0])] if main else []
+    blink, motion = [], []
+    h = main[1] if main else 0
+    y0, y1 = int(h * band[0]), int(h * band[1])
+    for a, b, c in zip(same, same[1:], same[2:]):
+        a, b, c = a[y0:y1], b[y0:y1], c[y0:y1]
+        bl = (np.abs(b - a) > thr) & (np.abs(b - c) > thr) & (np.abs(a - c) < thr // 2)
+        blink.append(float(bl.mean()) * 100.0)
+        motion.append(float((np.abs(b - a) > thr).mean()) * 100.0)
+    # Block level (20x20 px means): fine repeating texture under camera motion fakes pixel blinks (wooden planks did), but a
+    # shadow that pops in/out for a frame changes whole blocks. This is the measure to trust.
+    def blocks(g, B=20):
+        hh, ww = g.shape
+        return g[: hh // B * B, : ww // B * B].astype(np.float32).reshape(hh // B, B, ww // B, B).mean((1, 3))
+    bm = [blocks(g) for g in same]
+    bblink = []
+    for a_, b_, c_ in zip(bm, bm[1:], bm[2:]):
+        bblink.append(int(((np.abs(b_ - a_) > 10) & (np.abs(b_ - c_) > 10) & (np.abs(a_ - c_) < 4)).sum()))
+    blink_s = sorted(blink)
+    return {
+        "pacing": pacing(paths),
+        "frames": len(paths),
+        "sizes": {f"{w}x{h_}": n for (w, h_), n in sizes.items()},
+        "odd_size_frames": len(paths) - len(same),
+        "va_counts": vas,
+        "blink_pct_median": round(blink_s[len(blink_s) // 2], 4) if blink_s else None,
+        "blink_pct_p95": round(blink_s[int(len(blink_s) * 0.95)], 4) if blink_s else None,
+        "blink_pct_max": round(blink_s[-1], 4) if blink_s else None,
+        "worst_frames": sorted(range(len(blink)), key=lambda i: -blink[i])[:5],
+        "block_blink_per_frame_median": sorted(bblink)[len(bblink) // 2] if bblink else None,
+        "block_blink_per_frame_max": max(bblink) if bblink else None,
+        "blocks_total": int(bm[0].size) if bm else None,
+        "motion_pct_median": round(sorted(motion)[len(motion) // 2], 3) if motion else None,
+    }
+
+
+def pacing(paths: list[Path]) -> dict:
+    """Frame pacing from the files' write times (each BMP is written when its frame is presented). Writing 1.2 MB adds a few ms
+    of noise, so only judge gaps of tens of ms: a hitch is a gap well above the median, judder is a bimodal gap pattern."""
+    t = [p.stat().st_mtime_ns / 1e6 for p in paths]
+    gaps = sorted(b - a for a, b in zip(t, t[1:]))
+    if len(gaps) < 4:
+        return {}
+    med = gaps[len(gaps) // 2]
+    return {"fps": round(1000.0 / (sum(gaps) / len(gaps)), 1), "gap_ms_median": round(med, 1),
+            "gap_ms_p95": round(gaps[int(len(gaps) * 0.95)], 1), "gap_ms_max": round(gaps[-1], 1),
+            "hitches_over_2x_median": sum(1 for g in gaps if g > 2 * med),
+            "uneven_over_1_5x_median": sum(1 for g in gaps if g > 1.5 * med)}
+
+
+def render(r: dict) -> str:
+    L = [f"{r['frames']} presented frames, sizes {r['sizes']}, presented targets {r['va_counts']}"]
+    if r["odd_size_frames"]:
+        L.append(f"  !! {r['odd_size_frames']} frame(s) of a different size: a small target (shadow map?) was presented")
+    if r["blink_pct_median"] is not None:
+        L.append(f"  blink (pixels that change and come back within 2 frames, lower 55% of the frame): "
+                 f"median {r['blink_pct_median']}%  p95 {r['blink_pct_p95']}%  max {r['blink_pct_max']}%  "
+                 f"(frames {r['worst_frames']})")
+        L.append(f"  block blink (20x20 blocks, the measure to trust): median {r['block_blink_per_frame_median']}, "
+                 f"max {r['block_blink_per_frame_max']} blocks per frame of {r['blocks_total']}")
+        L.append(f"  camera/animation motion: median {r['motion_pct_median']}% of pixels change per frame")
+    return "\n".join(L)

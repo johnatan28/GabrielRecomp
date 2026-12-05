@@ -15,6 +15,7 @@ the last drawn target and getting presented; the exe now presents the last scree
 """
 
 evidence = [
+  "2026-12-05 NOT REPRODUCED by measurement: presented frames (VH_PRESENT_DUMP) walking in the village at 1x and in the opening cutscene (New Game: Start, Start, A, A) at 1x: 0 of 768 blocks blink (max 2 in the village); the presented target is always the full 640x480 one (3 swap surfaces alternate, no 126x126 frame). At 2x/3x walking the block measure is 48/197 per frame but those blocks sit on bright animated windows and wooden walls, not on ground shadows, and the dump itself slows the game to 15-29 fps, so it is not evidence. Tool: vhlib/flicker.py; the player can now record the moment: shortcut \"Van Helsing - Marcar piscada\" (vh.py mark) while playing via \"Jogar\"",
   "2026-12-04: the user's \"all shadows are broken\" at 2x is a DIFFERENT bug: VH-011 (scaled shadow map). VH-006 (flicker in motion, at 1x) is untouched by it",
   "logs/harness/evidence/vh006-mission1-shadows-user.png (johnatan, 2026-12-04, mission 1 village, window 2560x1440): jagged shadow/ground edge at the wall boundary, blocky patches on the coat, dotted pattern on the ground. The session ran at internal scale 1x (log: 'internal scale 1x'), i.e. 640x480 stretched, so the shadow map is also at its original size",
   "session p1204_1907: `offscreen-last flips` was 0 in all 146 samples -> the present-wrong-target theory does not explain what he saw",

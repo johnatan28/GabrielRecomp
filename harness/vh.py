@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from vhlib import audio, bugs, checks, report, runner, session, status  # noqa: E402
+from vhlib import audio, bugs, checks, marks, report, runner, session, status  # noqa: E402
 from vhlib.common import (PLAYTESTS, ROOT, RUNS, HarnessError, git_state, read_json, safe_id,  # noqa: E402
                           utc_now, write_json)
 from vhlib.logparse import parse_file  # noqa: E402
@@ -207,6 +207,11 @@ def _kv(items):
     return out
 
 
+def cmd_mark(a):
+    target, n = marks.mark(a.secs)
+    print(f"mark saved: {n} frames in {target}")
+
+
 def cmd_play(a):
     env = _kv(a.set)
     if a.res:
@@ -290,6 +295,9 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--control", help="run id of a FAILED run of the same scenario before the fix")
     st.add_argument("--no-control", action="store_true", help="no failing baseline exists (needs --reason)")
     bg.set_defaults(fn=cmd_bug)
+    mk = sub.add_parser("mark", help="while playing: keep the last seconds of presented frames (flicker evidence)")
+    mk.add_argument("--secs", type=float, default=3.0)
+    mk.set_defaults(fn=cmd_mark)
     au = sub.add_parser("audio", help="per-channel click analysis of a stereo WAV (one-ear crackle)")
     au.add_argument("wav")
     au.add_argument("--thr", type=int, default=audio.DEFAULT_THR)

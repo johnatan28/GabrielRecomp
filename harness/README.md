@@ -127,6 +127,10 @@ use checagem de preto), `mission1-audio` (mission1-save + WAV do mix + `audio_on
 Atalhos: "Jogar", "Jogar 2x HD", "Escolher resolucao" (`play_menu.bat`). `vh.py session start --set VAR=1` / `play --set` /
 `play --res 1080p` passam variaveis RECOMP_/VH_/XBOX_ para o jogo.
 
+**Piscar das sombras:** `vh.py mark` (atalho "Van Helsing - Marcar piscada") enquanto joga pelo "Jogar": grava ~3 s dos quadros que o
+jogo apresentou (`VH_PRESENT_DUMP`); ao fechar o jogo o relatorio mede cada marca (`vhlib/flicker.py`: tamanho do alvo apresentado,
+piscadas por bloco de 20x20, ritmo entre quadros). Cada marca de 3 s pesa ~220 MB em 1x (660 MB em 2x) e desacelera o jogo enquanto grava.
+
 ## What this does NOT prove
 
 - A COMPLETED run proves the listed checks passed in that run on that exe, not that the game is bug-free.
