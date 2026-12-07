@@ -99,7 +99,9 @@ class StubOptions(unittest.TestCase):
             f'/link /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib user32.lib gdi32.lib comctl32.lib comdlg32.lib '
             f'ole32.lib || exit /b 7\r\n'
             f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS "{ROOT / "harness/tests/fake_game.c"}" '
-            f'/Fo"{out}\\\\" /Fe"{out / "fake_game.exe"}" || exit /b 6\r\n'
+            f'/Fo"{out}\\\\" /Fe"{out / "fake_game.exe"}" '
+            # a window program like the real game: a console one would open a terminal window
+            f'/link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup || exit /b 6\r\n'
             f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS "{ROOT / "harness/tests/fake_prepare.c"}" '
             f'/Fo"{out}\\\\" /Fe"{out / "fake_prepare.exe"}" || exit /b 5\r\n',
             encoding="ascii")
