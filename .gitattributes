@@ -4,3 +4,4 @@
 *.svg text
 *.png binary
 *.ico binary
+launcher/*.txt text eol=crlf
