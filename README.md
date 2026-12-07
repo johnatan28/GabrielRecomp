@@ -28,7 +28,8 @@
 **[Bestiary](#-the-bestiary-subsystems)** ·
 **[How it works](#-the-ritual-how-it-works)** ·
 **[Build](#-forging-the-weapon-build)** ·
-**[Contribute](./CONTRIBUTING.md)**
+**[Contribute](./CONTRIBUTING.md)** ·
+**[Buy me a coffee](#-buy-me-a-coffee)**
 
 </div>
 
@@ -218,6 +219,19 @@ build\Release\GabrielRecomp.exe
 | Redump | [VU-041 — Van Helsing](http://redump.org/disc/19506) |
 
 </details>
+
+---
+
+## ☕ Buy me a coffee
+
+GabrielRecomp is free and always will be: nothing is locked behind a donation, and no game is sold here. If it saved you a night with your old Xbox and you want to help me keep hunting bugs, you can send a tip from anywhere in the world with PayPal (card or PayPal balance).
+
+<p align="center">
+  <img src="assets/donate-paypal-qr.png" alt="PayPal QR code: Johnatan Sales" width="220"><br>
+  <sub>Scan with your phone's camera or the PayPal app.</sub>
+</p>
+
+Starring the repo, testing on your PC and sending bug reports with logs help just as much. Thank you!
 
 ---
 
