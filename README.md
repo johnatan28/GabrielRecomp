@@ -52,14 +52,14 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **First test release: [v0.1.0](https://github.com/johnatan28/GabrielRecomp/releases/latest).** It plays, but it is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and the 3D weapon preview in the inventory is very dark. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, occasional glitches or freezes during a Hyde cutscene, stutter in other cutscenes, and a very dark 3D weapon preview in the inventory. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
 | | |
 |---|---|
 | 🎯 **Game** | *Van Helsing* for the **original Xbox** (Title ID `56550029`). The serial alone does not confirm compatibility. |
-| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. The v0.1.1 candidate recognizes the exact USA, Europe/Australia, and original 741 executables. Retail gameplay has not yet been validated. |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. v0.1.1 recognizes the exact USA, Europe/Australia, and original 741 executables. The maintainer confirmed both retail editions launch; a full playthrough is not verified. |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
 | 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
 

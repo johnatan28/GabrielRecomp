@@ -23,6 +23,8 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
 - RC2 verificou preparo do zero e reutilização pelo stub empacotado em ambas as edições, em raízes independentes: `USA` (233 arquivos), `Europe-Australia` (238 arquivos). `dist/retail-rc2-installs/verification.json` registra os executáveis x64 e os hashes conferidos; SHA-256 do ZIP `9da64d3d5dd323e5fa317623e146a2bf466a7831962645f62ca1312606b571a8`. Harness corrigido: 142 testes, 1 pulado, sem falhas. Nada publicado. O SAFETY STOP permanece: falta comprovar isolamento de escrita desses binários exatos e validar menu/primeira missão em ambas as edições antes de release.
 - Playtest manual: o usuário confirmou que a edição EUA abriu dentro da Área Restrita do Windows, com lentidão. Isso confirma a abertura, não desempenho nativo nem conclusão da primeira missão. Não há confirmação de gameplay Europa/Austrália. A Área Restrita é ferramenta de teste local, não dependência do instalador. O bloqueio nativo não mudou.
 
+- O mantenedor confirmou depois que as duas builds RC2 funcionaram no teste nativo manual. Não consta validação de campanha inteira nem auditoria de isolamento nativo. Sombras ainda piscam (VH-006); cutscene do Hyde apresenta falhas e às vezes trava (VH-008). Manter ambos abertos para próximas versões; não atribuir o travamento à VH-003 sem evidência.
+
 ## Feito (verificado com execução real)
 - `src/vh_launch.{c,h}`: `--game=<pasta> --data <pasta>` (também `--opt=valor`), caminhos absolutos
   obrigatórios, sem `.`/`..`, sem reparse point nas pastas criadas. Sem argumentos = comportamento original.

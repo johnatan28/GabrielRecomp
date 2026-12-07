@@ -5,7 +5,7 @@ A native Windows version of Van Helsing (original Xbox, 2004), made by static re
 It contains no game code and no game files. You need your own copy of Van Helsing for the
 original Xbox. The installer checks the exact SHA-256 of default.xbe from the known USA,
 Europe/Australia or original 741 build. The disc serial alone does not confirm compatibility.
-This candidate has not yet been validated in retail gameplay.
+The maintainer confirmed that both tested retail copies launch on Windows. This is not a full playthrough.
 
 Two ways to install
 -------------------
@@ -37,15 +37,15 @@ Fullscreen    Starts in fullscreen; F11 or Alt+Enter switches in game.
 
 Where things go
 ---------------
-Everything stays in the recompdata folder beside GabrielRecomp.exe (with RecompLauncher: the folder
-it chooses): game (your game files), build (the built game), saves, logs, settings.ini.
+The launcher uses the recompdata folder beside GabrielRecomp.exe (or the folder chosen by
+RecompLauncher) for game files, builds, saves, logs and settings.ini.
 To uninstall, delete this folder.
 
 Known problems in this version
 ------------------------------
 - No music yet (ambience and sound effects play); the sound is below the console's quality.
 - Some shadows flicker.
-- Some cutscenes stutter (the first one with Hyde and some in-game ones).
+- Some cutscenes stutter. A Hyde cutscene can glitch or occasionally freeze.
 - The 3D weapon preview in the inventory is very dark.
 Logs for a bug report: recompdata\logs (last-run.log, prepare.log).
 If the installer rejects your copy, share the "Copy check:" and error lines from
