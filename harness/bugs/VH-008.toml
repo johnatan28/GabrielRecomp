@@ -24,4 +24,5 @@ evidence = [
 hypothesis = "HYPOTHESIS (unproven): (a) the stutter in the church cutscene is frame-pacing hitches that a 10 s average hides; (b) the 47-56 fps stretches in mission 1/2 are the vertex-shader path (vsh draws) or texture uploads. The fps line has no per-frame max/hitch counter, so neither can be told apart today."
 
 repro_scenario = ""
+evidence_2026_12_06 = "johnatan, clang/llvm-mingw build from the setup step: the opening Hyde cutscene and some in-game cutscenes 'travando'. prev-run.log (zip data) has 9 [HITCH] lines, dt 98-1084 ms (1084 = first frame), all 'outside' the back end (back end <= 1 ms): the stall is on the game/CPU side, not D3D11. Same class as before; not yet compared with the MSVC build."
 repro_gap = "Needs (1) a frame-time hitch counter on the fps line (frames over 25 ms and the longest frame per 10 s sample; src/gpu/d3d11_backend.c, which has uncommitted edits of the user, so not touched yet) and (2) a way to reach the church-roof cutscene: a save just before it (play from the Hyde fight start with `vh.py play`, save at the church)."

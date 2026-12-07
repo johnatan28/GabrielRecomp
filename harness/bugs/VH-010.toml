@@ -12,9 +12,10 @@ by accident), so this is unconfirmed and has no evidence yet.
 """
 
 evidence = [
+  "2026-12-06 johnatan, clang/llvm-mingw build made by the RecompLauncher setup step (dist v0.1.0): Inventory > Weapons, the 3D preview of the selected weapon (Shotgun) is an almost black silhouette with only faint orange edge highlights; list text, buttons and frame are normal. Screenshot (not in git): logs/evidence/VH-010_inventory_shotgun_2026-12-06.png",
 ]
 
 hypothesis = "HYPOTHESIS (unproven): a texture format / combiner path (alpha, gamma, or a P8/palette texture) rendering darker than hardware."
 
 repro_scenario = ""
-repro_gap = "Needs the screenshot back: open the menu from the save logs/save_backup_play_1204_1907 (`vh.py play`), screenshot it, say which items."
+repro_gap = "Screenshot now exists (clang build). Still open: is the MSVC build the same (rules out the compiler) and how dark is the preview on hardware/xemu (the item model is lit by the menu's own lights, so some darkness may be original). Repro: any save, Start > Inventory > Weapons."
