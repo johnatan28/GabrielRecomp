@@ -47,8 +47,10 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
 - Testes: `launcher/tests` 15 OK; harness 141 OK; mutation 32/32; janela 4/4 mutantes mortos.
 
 ## Pendente
-1. Publicar o rascunho da release v0.1.0 (draft + prerelease em johnatan28/GabrielRecomp, zip sha256
-   f2d409d2…; a tag só nasce ao publicar) depois que o usuário aprovar a janela.
+1. Release v0.1.0 PUBLICADA em 07/12 (latest, não prerelease; tag em 5e09d6c; zip sha256 f2d409d2…).
+   Falta: conta de desenvolvedor no RecompLauncher (usuário entra com GitHub no Edge dele), envio em
+   recomplauncher.com/submit?platform=pc, seção de doações no README (Ko-fi/Sponsors/Pix aleatório).
+   Original Xbox: o launcher não lê `check.ids`; selo de cópia verificada só via `dumps` (Redump).
 2. Confirmação visual humana da instalação pela janela e do jogo construído (E2E rodou oculto).
 3. Push feito em 06/12 (main 22e1244).
 4. Bugs abertos: VH-001, VH-006 (sem fix seguro), VH-008 (cutscenes: Hyde inicial e algumas in-game
