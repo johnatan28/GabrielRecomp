@@ -2,8 +2,9 @@ Van Helsing - native PC version (GabrielRecomp), unofficial, work in progress
 ============================================================================
 
 A native Windows version of Van Helsing (original Xbox, 2004), made by static recompilation.
-It contains no game code and no game files. You need your own copy of the original Xbox game:
-Van Helsing, worldwide release VU-041.
+It contains no game code and no game files. You need your own copy of Van Helsing for the
+original Xbox. The installer checks default.xbe against the tested VU-041 build. The disc
+serial alone does not confirm compatibility; retail Europe/Australia and USA are not yet verified.
 
 Two ways to install
 -------------------
@@ -46,6 +47,9 @@ Known problems in this version
 - Some cutscenes stutter (the first one with Hyde and some in-game ones).
 - The 3D weapon preview in the inventory is very dark.
 Logs for a bug report: recompdata\logs (last-run.log, prepare.log).
+If the installer rejects your copy, share the "Copy check:" and error lines from
+prepare.log, not your ISO or default.xbe. Remove any personal file paths before posting.
+The "Copy check:" line itself contains only the input type, XBE checksum and sizes.
 
 Needs
 -----

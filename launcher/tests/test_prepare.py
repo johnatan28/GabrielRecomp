@@ -154,6 +154,35 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(rc, prepare.EXIT_WRONG_INPUT)
         self.assertIn("not the supported release", out)
 
+    def test_unknown_xbe_reports_the_same_digest_from_image_and_folder(self):
+        rt = self._runtime_with_toolkit()
+        xbe = b"XBEH unrecognized revision"
+        digest = prepare.hashlib.sha256(xbe).hexdigest()
+        iso = self._xiso([("default.xbe", xbe)])
+        folder = self.root / "private folder"
+        folder.mkdir()
+        (folder / "default.xbe").write_bytes(xbe)
+        for source, kind in ((iso, "disc-image"), (folder, "folder")):
+            with self.subTest(kind=kind):
+                data = self.root / (kind + "-data")
+                args = ("--game=" + str(source), "--runtime", str(rt))
+                diagnostic = f"Copy check: input={kind} xbe_bytes={len(xbe)} xbe_sha256={digest}"
+                if kind == "disc-image":
+                    diagnostic += f" image_bytes={iso.stat().st_size}"
+                rc, out = self.run_main(*args, "--data", str(data))
+                self.assertEqual(rc, prepare.EXIT_WRONG_INPUT)
+                self.assertNotIn("Copy check:", out)
+                log = (data / "logs" / "prepare.log").read_text(encoding="utf-8")
+                self.assertIn(diagnostic, log)
+                self.assertNotIn(str(source), log)
+                self.assertNotIn("worldwide", log.lower())
+                self.assertEqual([p.name for p in data.iterdir()], ["logs"])
+                rc, out = self.run_main("--check", *args)
+                self.assertEqual(rc, prepare.EXIT_WRONG_INPUT)
+                self.assertIn(diagnostic, out.splitlines()[0])
+                self.assertTrue(out.splitlines()[-1].startswith("wrong-input game "))
+                self.assertNotIn(str(source), out)
+
     def test_not_a_disc_image_is_wrong_input(self):
         rt = self._runtime_with_toolkit()
         junk = self.root / "junk.iso"

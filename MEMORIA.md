@@ -5,6 +5,13 @@ Estado por marcos. Sem segredos. Atualizar a cada marco e antes de encerrar.
 ## Objetivo atual
 Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recomplauncher.md`.
 
+## Triagem retail (2026-12-07)
+- Worktree `gabrielrecomp-retail-check`, branch `fix/retail-copy-diagnostics`, base `7704056`.
+- Issue #1: o SHA-256 do XBE extraído pelo jogador da edição Europa/Austrália não bate com o da build 741 aceita pela v0.1.0. Nome e tamanho informados não bastam para comprovar a identidade da ISO integral.
+- `prepare.log` e `--check` passam a listar tipo, tamanhos e SHA-256, sem incluir caminhos na linha de diagnóstico. A comparação exata continua obrigatória. O manifesto deixa de sinalizar a ISO retail não testada como conhecida.
+- Revisão independente: PASS, 16 testes; README do pacote orienta compartilhar só as linhas relevantes e remover caminhos pessoais, pois mensagens antigas ainda podem incluí-los.
+- Pendente: comparar dumps próprios com a referência, começando pelo retail Europa/Austrália (Redump #19506; depois EUA #39029). Diagnóstico não habilita suporte. Não rodar o jogo enquanto o SAFETY STOP do harness se aplicar.
+
 ## Feito (verificado com execução real)
 - `src/vh_launch.{c,h}`: `--game=<pasta> --data <pasta>` (também `--opt=valor`), caminhos absolutos
   obrigatórios, sem `.`/`..`, sem reparse point nas pastas criadas. Sem argumentos = comportamento original.

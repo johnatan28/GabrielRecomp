@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -37,7 +38,7 @@ EXIT_OK, EXIT_FAILED, EXIT_WRONG_INPUT = 0, 1, 2
 
 # The one release the generated code and recomp_manual.c were made for.
 SUPPORTED_XBE_SHA256 = "70be617317dc3eaf098c554e2bfe3bebc76d8cba3064c2196c2a59ef7c9c8223"
-RELEASE_NAME = "Van Helsing for the original Xbox, worldwide release VU-041"
+RELEASE_NAME = "Van Helsing for the original Xbox (tested VU-041 build)"
 
 GAME_EXE = "GabrielRecomp-game.exe"
 MARKER = "prepared.json"
@@ -167,29 +168,43 @@ def open_iso(iso_path: Path, runtime: Path):
                          "Van Helsing disc." % e)
 
 
-def check_input(game: Path, runtime: Path, tmp: Path) -> None:
+def check_input(game: Path, runtime: Path, tmp: Path, *, report=None) -> None:
     """Refuse anything but the supported release before writing to <data>."""
+    image_size = None
     if game.is_dir():
+        kind = "folder"
         xbe = game / "default.xbe"
         if not xbe.is_file():
             raise WrongInput("No default.xbe in that folder. Choose the .iso made from your Van Helsing disc.")
+        xbe_size = xbe.stat().st_size
         digest = sha256_file(xbe)
     elif game.is_file():
+        kind = "disc-image"
+        image_size = game.stat().st_size
         iso, XisoError = open_iso(game, runtime)
         with iso:
-            e = iso.find("default.xbe", "")
-            if e is None:
-                raise WrongInput("That disc image has no default.xbe: it is not an Xbox game disc.")
-            tmp.mkdir(parents=True, exist_ok=True)
-            probe = tmp / "default.xbe.check"
-            iso.extract(e, str(probe))
-        digest = sha256_file(probe)
-        probe.unlink()
+            try:
+                e = iso.find("default.xbe", "")
+                if e is None or e.is_dir:
+                    raise WrongInput("That disc image has no default.xbe: it is not an Xbox game disc.")
+                tmp.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix="gabrielrecomp-xbe-", dir=tmp) as work:
+                    probe = Path(work) / "default.xbe"
+                    iso.extract(e, str(probe))
+                    xbe_size = e.size
+                    digest = sha256_file(probe)
+            except XisoError:
+                raise WrongInput("Could not read default.xbe from that disc image. Check your dump.") from None
     else:
         raise WrongInput("The game file was not found: %s" % game)
+    if report is not None:
+        line = f"Copy check: input={kind} xbe_bytes={xbe_size} xbe_sha256={digest}"
+        if image_size is not None:
+            line += f" image_bytes={image_size}"
+        report(line)
     if digest != SUPPORTED_XBE_SHA256:
-        raise WrongInput("This copy is not the supported release (%s), or it was modified. "
-                         "Other releases are not supported yet." % RELEASE_NAME)
+        raise WrongInput("This copy is not the supported release: its default.xbe does not match the "
+                         "tested build. Share the copy-check details or prepare.log when reporting this.")
 
 
 def copy_game(game: Path, data: Path, runtime: Path, base: float) -> None:
@@ -390,7 +405,7 @@ def prepare(game: Path, data: Path, runtime: Path) -> int:
         OUT.progress(1.0, "Already built")
         return EXIT_OK
     tmp = Path(os.environ.get("TEMP") or (data / "build" / "tmp"))
-    check_input(game, runtime, tmp)
+    check_input(game, runtime, tmp, report=OUT.log_only)
     free = shutil.disk_usage(data).free
     if free < MIN_FREE_BYTES:
         raise StepError("Not enough free space on the game's drive: %.1f GB free, about %.0f GB needed."
@@ -443,9 +458,8 @@ def run_module(argv: list[str]) -> int:
 
 def check_only(game: Path, runtime: Path) -> int:
     """--check: is this the supported copy? Reads the copy, writes nothing that stays."""
-    import tempfile
     with tempfile.TemporaryDirectory(prefix="gabrielrecomp-check-") as tmp:
-        check_input(game, runtime, Path(tmp))
+        check_input(game, runtime, Path(tmp), report=OUT.line)
     OUT.line("ok " + RELEASE_NAME)
     return EXIT_OK
 

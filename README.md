@@ -58,8 +58,8 @@ You will need:
 
 | | |
 |---|---|
-| 🎯 **Game** | *Van Helsing* for the **original Xbox** — the worldwide release, serial **VU-041** (Title ID `56550029`) |
-| 💿 **Your copy** | A dump of **your own disc**: a full ISO (Redump), an XISO, or an extracted folder with `default.xbe` + `data/` + `media/` |
+| 🎯 **Game** | *Van Helsing* for the **original Xbox** — the tested `VU-041` build (Title ID `56550029`). The serial alone does not confirm compatibility. |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. Retail Europe/Australia and USA dumps are not yet verified for this port. |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
 | 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
 
@@ -214,13 +214,13 @@ build\Release\GabrielRecomp.exe
 | Field | Value |
 |---|---|
 | Title | Van Helsing |
-| Title ID / serial | `56550029` / **VU-041** (worldwide, region mask `0x7`) |
+| Title ID / serial | `56550029` / **VU-041** (the tested XBE has region mask `0x7`; this is not a disc edition name) |
 | Build | 2004-03-16, `c:\van\src\build\xbx\release\van.exe` |
 | XDK | **5788** (XAPILIB, D3D8, XBOXKRNL, LIBCMT, XMV, D3DX8, XGRAPHC, DSOUND) |
 | Base / entry | `0x00010000` / `0x000F9F6F` |
 | Code | `.text` 1.23 MB + statically linked XDK sections |
 | Media | XMV movies, Xbox shaders (`.psh`/`.vsh`), DSP image, `*.GRP.bin` archives |
-| Redump | [VU-041 — Van Helsing](http://redump.org/disc/19506) |
+| Retail disc references (compatibility unverified) | [Europe/Australia](http://redump.org/disc/19506/) · [USA](http://redump.org/disc/39029/) |
 
 </details>
 
