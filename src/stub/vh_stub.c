@@ -29,6 +29,18 @@
 
 #define STUB_GAME_EXE L"GabrielRecomp-game.exe"
 
+static int built_game(const wchar_t *app, const wchar_t *data) {
+    wchar_t marker[MAX_PATH * 2];
+    DWORD exe_attrs = GetFileAttributesW(app);
+    DWORD marker_attrs;
+    if (exe_attrs == INVALID_FILE_ATTRIBUTES || (exe_attrs & FILE_ATTRIBUTE_DIRECTORY))
+        return 0;
+    if (_snwprintf_s(marker, MAX_PATH * 2, _TRUNCATE, L"%s\\build\\prepared.json", data) < 0)
+        return 0;
+    marker_attrs = GetFileAttributesW(marker);
+    return marker_attrs != INVALID_FILE_ATTRIBUTES && !(marker_attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 static void say(const char *msg)
 {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -123,7 +135,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
         _snwprintf_s(game, MAX_PATH * 2, _TRUNCATE, L"%s\\game", data);
     _snwprintf_s(ini, MAX_PATH * 2, _TRUNCATE, L"%s\\settings.ini", data);
     _snwprintf_s(app, MAX_PATH * 2, _TRUNCATE, L"%s\\build\\" STUB_GAME_EXE, data);
-    built = GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES;
+    built = built_game(app, data);
 
     if (options || !a.has_game) {
         VhWindowArgs w;
@@ -133,7 +145,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
         w.built = built;
         if (!vh_options_window(&w))
             return 0;
-    } else if (!built) {
+    }
+    if (!built_game(app, data)) {
         say("The game has not been built on this PC yet. Run its setup in RecompLauncher.");
         return 3;
     }

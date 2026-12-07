@@ -88,7 +88,13 @@ extern ptrdiff_t g_xbox_mem_offset;
  * TODO: Set these from your xbe_parser output.
  * Run: py -3 -m tools.xbe_parser game/default.xbe
  */
-#define YOUR_GAME_ENTRY_POINT   0x000F9F6F  /* XBE entry point VA (retail XOR key) */
+#ifdef VH_PROFILE_EU_AU
+#define YOUR_GAME_ENTRY_POINT   0x000FA2AF
+#define VH_D3D_DEVICE_PTR       0x0016C1F8u
+#else
+#define YOUR_GAME_ENTRY_POINT   0x000F9F6F
+#define VH_D3D_DEVICE_PTR       0x0016BE78u
+#endif
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
 #define YOUR_GAME_XBE_PATH_W    L"game\\default.xbe"
@@ -105,7 +111,6 @@ extern ptrdiff_t g_xbox_mem_offset;
  * (0x1D70), so the pushbuffer executor must know where it lives. D3D can
  * rewrite device+0x30 on reset, so keep re-reading it.
  * See tools/xboxrecomp/docs/technical/d3d8ltcg-device-context.md. */
-#define VH_D3D_DEVICE_PTR  0x0016BE78u
 #define VH_D3D_SEM_PTR_OFF 0x30u
 
 extern void nv2a_pb_set_semaphore_target(uint32_t guest_va);
@@ -133,7 +138,7 @@ static void vh_sw_method(uint32_t subch, uint32_t param)
 {
     static uint32_t seen;
     uint32_t sel = param & 0x1Fu;
-    uint32_t dev = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + 0x0016BE78u);
+    uint32_t dev = *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + VH_D3D_DEVICE_PTR);
 
     if (sel < 32 && !(seen & (1u << sel))) {
         seen |= 1u << sel;

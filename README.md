@@ -58,8 +58,8 @@ You will need:
 
 | | |
 |---|---|
-| 🎯 **Game** | *Van Helsing* for the **original Xbox** — the tested `VU-041` build (Title ID `56550029`). The serial alone does not confirm compatibility. |
-| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. Retail Europe/Australia and USA dumps are not yet verified for this port. |
+| 🎯 **Game** | *Van Helsing* for the **original Xbox** (Title ID `56550029`). The serial alone does not confirm compatibility. |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. The v0.1.1 candidate recognizes the exact USA, Europe/Australia, and original 741 executables. Retail gameplay has not yet been validated. |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
 | 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
 

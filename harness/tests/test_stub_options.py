@@ -129,6 +129,7 @@ class StubOptions(unittest.TestCase):
         (self.data / "build").mkdir(exist_ok=True)
         (self.data / "game").mkdir(exist_ok=True)
         (self.data / "build/GabrielRecomp-game.exe").write_bytes(self.fake.read_bytes())
+        (self.data / "build/prepared.json").write_text("{}", encoding="ascii")
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if k.upper() not in VIDEO_VARS}
@@ -151,6 +152,15 @@ class StubOptions(unittest.TestCase):
         return [str(self.stub), f"--game={self.data / 'game'}", "--data", str(self.data)]
 
     # --- RecompLauncher's Play: no window, settings.ini applied -----------------------------
+    def test_interrupted_rebuild_cannot_start_a_leftover_exe(self):
+        self.build_game()
+        (self.data / "build/prepared.json").unlink()
+        r = subprocess.run(self.launcher_args(), env=self.env(RECOMPLAUNCHER="1"), timeout=60,
+                           startupinfo=hidden(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("has not been built", r.stdout)
+        self.assertIsNone(self.run_txt())
+
     def test_play_from_launcher_applies_settings_without_window(self):
         self.build_game()
         (self.data / "settings.ini").write_text("[video]\nscale = 2\naspect = blur\n", encoding="ascii")

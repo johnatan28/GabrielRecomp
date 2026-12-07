@@ -36,9 +36,13 @@ from pathlib import Path
 
 EXIT_OK, EXIT_FAILED, EXIT_WRONG_INPUT = 0, 1, 2
 
-# The one release the generated code and recomp_manual.c were made for.
+# Two exact inputs that reproduce the same generated-code hashes and layout.
 SUPPORTED_XBE_SHA256 = "70be617317dc3eaf098c554e2bfe3bebc76d8cba3064c2196c2a59ef7c9c8223"
-RELEASE_NAME = "Van Helsing for the original Xbox (tested VU-041 build)"
+USA_XBE_SHA256 = "13b112eb0ffd3578d40356a9926ebb08a4e4b5fb15351d1eea0ca557813e8acb"
+EU_XBE_SHA256 = "315e87f590cfddfce3e05dcf536749010c9a5df1d1e465fd36ddd82aecbd8680"
+EU_HASHES = "gen_hashes-eu-au.json"
+EU_HOST_OBJECT = "main-eu-au.o"
+RELEASE_NAME = "Van Helsing for the original Xbox (VU-041 build 741)"
 
 GAME_EXE = "GabrielRecomp-game.exe"
 MARKER = "prepared.json"
@@ -151,9 +155,23 @@ def read_marker(data: Path) -> dict | None:
 
 def already_built(data: Path, bid: str) -> bool:
     m = read_marker(data)
-    return bool(m and m.get("build_id") == bid and m.get("xbe_sha256") == SUPPORTED_XBE_SHA256
-                and (data / "build" / GAME_EXE).is_file()
-                and (data / "game" / "default.xbe").is_file())
+    if not m or m.get("build_id") != bid or not xbe_is_supported(m.get("xbe_sha256")):
+        return False
+    try:
+        return ((data / "build" / GAME_EXE).is_file()
+                and sha256_file(data / "game" / "default.xbe") == m["xbe_sha256"])
+    except OSError:
+        return False  # A broken cache must not block a valid replacement copy.
+
+
+def xbe_is_supported(digest: object) -> bool:
+    return digest in (SUPPORTED_XBE_SHA256, USA_XBE_SHA256, EU_XBE_SHA256)
+
+
+def require_profile(runtime: Path, digest: str) -> None:
+    if digest == EU_XBE_SHA256 and not all(p.is_file() for p in
+            (runtime / EU_HASHES, runtime / "sdk" / "lib" / EU_HOST_OBJECT)):
+        raise StepError("This release is incomplete (Europe/Australia profile is missing). Reinstall the game.")
 
 
 # ── stage 1: the player's copy ────────────────────────────────────────────────
@@ -168,7 +186,7 @@ def open_iso(iso_path: Path, runtime: Path):
                          "Van Helsing disc." % e)
 
 
-def check_input(game: Path, runtime: Path, tmp: Path, *, report=None) -> None:
+def check_input(game: Path, runtime: Path, tmp: Path, *, report=None) -> str:
     """Refuse anything but the supported release before writing to <data>."""
     image_size = None
     if game.is_dir():
@@ -202,14 +220,17 @@ def check_input(game: Path, runtime: Path, tmp: Path, *, report=None) -> None:
         if image_size is not None:
             line += f" image_bytes={image_size}"
         report(line)
-    if digest != SUPPORTED_XBE_SHA256:
+    if not xbe_is_supported(digest):
         raise WrongInput("This copy is not the supported release: its default.xbe does not match the "
                          "tested build. Share the copy-check details or prepare.log when reporting this.")
+    return digest
 
 
-def copy_game(game: Path, data: Path, runtime: Path, base: float) -> None:
+def copy_game(game: Path, data: Path, runtime: Path, base: float, digest: str) -> None:
     dest = data / "game"
     if same_path(game, dest):
+        if sha256_file(dest / "default.xbe") != digest:
+            raise StepError("The game files changed while they were copied. Try again.")
         OUT.progress(base + P_UNPACK, "Game files already in place")
         return
     part = data / "game.partial"
@@ -249,7 +270,7 @@ def copy_game(game: Path, data: Path, runtime: Path, base: float) -> None:
                 if time.monotonic() - last > 1.0:
                     last = time.monotonic()
                     OUT.progress(base + P_UNPACK * done / total, "Unpacking your disc")
-    if sha256_file(part / "default.xbe") != SUPPORTED_XBE_SHA256:
+    if sha256_file(part / "default.xbe") != digest:
         raise StepError("The game files changed while they were copied. Try again.")
     rmtree(dest)
     part.rename(dest)
@@ -308,9 +329,9 @@ def recompile(data: Path, runtime: Path, base: float) -> Path:
     return gen
 
 
-def verify_generated(gen: Path, runtime: Path) -> list[Path]:
+def verify_generated(gen: Path, runtime: Path, digest: str = SUPPORTED_XBE_SHA256) -> list[Path]:
     """Every generated file must be byte-identical to the build that was tested."""
-    expected = json.loads((runtime / "gen_hashes.json").read_text(encoding="utf-8"))
+    expected = json.loads((runtime / (EU_HASHES if digest == EU_XBE_SHA256 else "gen_hashes.json")).read_text(encoding="utf-8"))
     got = {p.name: sha256_file(p) for p in gen.iterdir() if p.is_file()}
     missing = sorted(set(expected) - set(got))
     extra = sorted(set(got) - set(expected))
@@ -380,12 +401,20 @@ def compile_all(sources: list[Path], data: Path, runtime: Path, base: float) -> 
         return list(ex.map(one, sources))
 
 
-def link(objs: list[Path], data: Path, runtime: Path) -> Path:
+def profile_link_objects(objects: list[str], digest: str) -> list[str]:
+    if digest != EU_XBE_SHA256:
+        return objects
+    if objects.count("main.o") != 1:
+        raise StepError("This release is incomplete (the host object list is invalid). Reinstall the game.")
+    return [EU_HOST_OBJECT if o == "main.o" else o for o in objects]
+
+
+def link(objs: list[Path], data: Path, runtime: Path, digest: str = SUPPORTED_XBE_SHA256) -> Path:
     cfg = compile_flags(runtime)
     sdk_lib = runtime / "sdk" / "lib"
     out = data / "build" / (GAME_EXE + ".partial")
     cmd = ([compiler(runtime)] + cfg["ldflags"] + ["-L" + str(sdk_lib), "-o", str(out)]
-           + [str(sdk_lib / o) for o in cfg["objects"]] + [str(o) for o in objs]
+           + [str(sdk_lib / o) for o in profile_link_objects(cfg["objects"], digest)] + [str(o) for o in objs]
            + [str(sdk_lib / a) if a.endswith(".a") and not a.startswith("-") else a for a in cfg["libs"]])
     run_logged(cmd, data / "build", "Linking the game")
     final = data / "build" / GAME_EXE
@@ -405,7 +434,8 @@ def prepare(game: Path, data: Path, runtime: Path) -> int:
         OUT.progress(1.0, "Already built")
         return EXIT_OK
     tmp = Path(os.environ.get("TEMP") or (data / "build" / "tmp"))
-    check_input(game, runtime, tmp, report=OUT.log_only)
+    digest = check_input(game, runtime, tmp, report=OUT.log_only)
+    require_profile(runtime, digest)
     free = shutil.disk_usage(data).free
     if free < MIN_FREE_BYTES:
         raise StepError("Not enough free space on the game's drive: %.1f GB free, about %.0f GB needed."
@@ -413,19 +443,22 @@ def prepare(game: Path, data: Path, runtime: Path) -> int:
     marker = data / "build" / MARKER
     if marker.exists():
         marker.unlink()          # a build cut short must never look finished
+    # Older stubs can mistake a leftover executable for a completed install.
+    # Do not touch the retained copy until the old executable is gone.
+    (data / "build" / GAME_EXE).unlink(missing_ok=True)
     (data / "build").mkdir(parents=True, exist_ok=True)
     base = P_CHECK
-    copy_game(game, data, runtime, base)
+    copy_game(game, data, runtime, base, digest)
     base += P_UNPACK
     gen = recompile(data, runtime, base)
     base += P_RECOMP
     OUT.progress(base, "Checking the recompiled code")
-    sources = verify_generated(gen, runtime)
+    sources = verify_generated(gen, runtime, digest)
     objs = compile_all(sources, data, runtime, base)
     base += P_COMPILE
     OUT.progress(base, "Linking the game")
-    exe = link(objs, data, runtime)
-    marker.write_text(json.dumps({"build_id": bid, "xbe_sha256": SUPPORTED_XBE_SHA256,
+    exe = link(objs, data, runtime, digest)
+    marker.write_text(json.dumps({"build_id": bid, "xbe_sha256": digest,
                                   "exe_sha256": sha256_file(exe),
                                   "built": time.strftime("%Y-%m-%dT%H:%M:%S")}, indent=1), encoding="utf-8")
     rmtree(data / "build" / "work")
@@ -435,9 +468,12 @@ def prepare(game: Path, data: Path, runtime: Path) -> int:
 
 def _input_matches(game: Path, runtime: Path, data: Path) -> bool:
     """Rebuild only when the player picked a different copy."""
+    marker = read_marker(data)
+    if not marker:
+        return False
     try:
-        check_input(game, runtime, data / "build" / "tmp")
-        return True
+        digest = check_input(game, runtime, data / "build" / "tmp")
+        return digest == marker.get("xbe_sha256")
     except StepError:
         return False
 
@@ -459,8 +495,11 @@ def run_module(argv: list[str]) -> int:
 def check_only(game: Path, runtime: Path) -> int:
     """--check: is this the supported copy? Reads the copy, writes nothing that stays."""
     with tempfile.TemporaryDirectory(prefix="gabrielrecomp-check-") as tmp:
-        check_input(game, runtime, Path(tmp), report=OUT.line)
-    OUT.line("ok " + RELEASE_NAME)
+        digest = check_input(game, runtime, Path(tmp), report=OUT.line)
+    require_profile(runtime, digest)
+    edition = ("Van Helsing for the original Xbox (Europe/Australia)" if digest == EU_XBE_SHA256 else
+               "Van Helsing for the original Xbox (USA)" if digest == USA_XBE_SHA256 else RELEASE_NAME)
+    OUT.line("ok " + edition)
     return EXIT_OK
 
 
@@ -484,7 +523,10 @@ def main(argv: list[str] | None = None) -> int:
         except WrongInput as e:
             OUT.line("wrong-input game %s" % e)
             return EXIT_WRONG_INPUT
-        except (StepError, OSError) as e:
+        except StepError as e:
+            OUT.line(str(e))
+            return EXIT_FAILED
+        except OSError as e:
             OUT.line("wrong-input game That copy could not be read (%s)." % e)
             return EXIT_WRONG_INPUT
     if not a.data:

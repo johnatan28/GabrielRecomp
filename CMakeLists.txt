@@ -70,7 +70,8 @@ add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 # without a manual re-configure. A plain GLOB is evaluated once at configure
 # time, so a newly generated file (an extra chunk, recomp_stubs_unresolved.c)
 # is silently left out of the build and shows up as unresolved externals.
-file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
+set(VH_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/recomp/gen" CACHE PATH "Reference generated sources")
+file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "${VH_GEN_DIR}/*.c")
 
 # Core game sources
 set(GAME_SOURCES
@@ -101,10 +102,17 @@ target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp/gen
+    ${VH_GEN_DIR}
     ${XBOXRECOMP_DIR}/include
     ${XBOXRECOMP_DIR}/src/kernel
 )
+
+# Only the game-independent host main changes for this profile. European guest
+# sources are compiled on the player's PC and never included in the SDK.
+add_library(GabrielRecompEuHost OBJECT src/main.c)
+target_compile_definitions(GabrielRecompEuHost PRIVATE VH_PROFILE_EU_AU=1)
+target_include_directories(GabrielRecompEuHost PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},INCLUDE_DIRECTORIES>)
+target_link_libraries(GabrielRecompEuHost PRIVATE xboxrecomp)
 
 # Windows SDK libraries needed at link time
 target_link_libraries(${PROJECT_NAME} PRIVATE

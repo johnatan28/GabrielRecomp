@@ -3,8 +3,9 @@ Van Helsing - native PC version (GabrielRecomp), unofficial, work in progress
 
 A native Windows version of Van Helsing (original Xbox, 2004), made by static recompilation.
 It contains no game code and no game files. You need your own copy of Van Helsing for the
-original Xbox. The installer checks default.xbe against the tested VU-041 build. The disc
-serial alone does not confirm compatibility; retail Europe/Australia and USA are not yet verified.
+original Xbox. The installer checks the exact SHA-256 of default.xbe from the known USA,
+Europe/Australia or original 741 build. The disc serial alone does not confirm compatibility.
+This candidate has not yet been validated in retail gameplay.
 
 Two ways to install
 -------------------

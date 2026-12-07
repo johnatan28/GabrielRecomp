@@ -82,15 +82,107 @@ class PrepareTests(unittest.TestCase):
         (data / "game" / "default.xbe").write_bytes(b"x")
         (data / "build" / prepare.GAME_EXE).write_bytes(b"MZ")
         (data / "build" / prepare.MARKER).write_text(json.dumps(
-            {"build_id": bid, "xbe_sha256": prepare.SUPPORTED_XBE_SHA256}), encoding="utf-8")
+            {"build_id": bid, "xbe_sha256": prepare.sha256_file(data / "game" / "default.xbe")}),
+            encoding="utf-8")
         return data
 
     def test_same_build_from_the_kept_copy_is_already_built(self):
         rt = runtime_with_id(self.root)
         data = self._built()
-        rc, out = self.run_main("--game=" + str(data / "game"), "--data", str(data), "--runtime", str(rt))
+        digest = prepare.sha256_file(data / "game" / "default.xbe")
+        with mock.patch.object(prepare, "SUPPORTED_XBE_SHA256", digest):
+            rc, out = self.run_main("--game=" + str(data / "game"), "--data", str(data), "--runtime", str(rt))
         self.assertEqual(rc, 0)
         self.assertTrue(out.strip().endswith("progress 1.000 Already built"))
+
+    def test_reuse_requires_selected_xbe_to_match_the_cached_copy(self):
+        rt = runtime_with_id(self.root)
+        data = self._built()
+        other = self.root / "other"
+        other.mkdir()
+        (other / "default.xbe").write_bytes(b"second supported build")
+        digest = prepare.sha256_file(other / "default.xbe")
+        with mock.patch.object(prepare, "check_input", return_value=digest):
+            self.assertFalse(prepare._input_matches(other, rt, data))
+            (data / "build" / prepare.MARKER).write_text(json.dumps(
+                {"build_id": "0.1.0-abc", "xbe_sha256": digest}), encoding="utf-8")
+            self.assertTrue(prepare._input_matches(other, rt, data))
+
+    def test_unreadable_cached_xbe_does_not_block_a_valid_replacement(self):
+        rt = runtime_with_id(self.root)
+        data = self._built()
+        cached = data / "game" / "default.xbe"
+        old_digest = prepare.sha256_file(cached)
+        replacement = self.root / "replacement"
+        replacement.mkdir()
+        (replacement / "default.xbe").write_bytes(b"alternate XBE")
+        real_hash = prepare.sha256_file
+        new_digest = real_hash(replacement / "default.xbe")
+
+        def read_hash(path):
+            if path == cached:
+                raise PermissionError("cannot read cached executable")
+            return real_hash(path)
+
+        with mock.patch.object(prepare, "SUPPORTED_XBE_SHA256", old_digest), \
+             mock.patch.object(prepare, "USA_XBE_SHA256", new_digest), \
+             mock.patch.object(prepare, "sha256_file", side_effect=read_hash), \
+             mock.patch.object(prepare, "recompile", side_effect=prepare.StepError("reached rebuild")):
+            rc, out = self.run_main("--game", str(replacement), "--data", str(data), "--runtime", str(rt))
+        self.assertEqual(rc, prepare.EXIT_FAILED)
+        self.assertIn("reached rebuild", out)
+        self.assertEqual(real_hash(cached), new_digest)
+        self.assertFalse((data / "build" / prepare.MARKER).exists())
+        self.assertFalse((data / "build" / prepare.GAME_EXE).exists())
+
+    def test_copy_records_selected_digest_and_rejects_a_different_known_build(self):
+        rt = runtime_with_id(self.root)
+        game = self.root / "game"
+        game.mkdir()
+        (game / "default.xbe").write_bytes(b"alternate XBE")
+        data = self.root / "data"
+        digest = prepare.sha256_file(game / "default.xbe")
+        with mock.patch.object(prepare, "USA_XBE_SHA256", digest):
+            rc, out = self.run_main("--check", "--game", str(game), "--runtime", str(rt))
+            self.assertEqual(rc, prepare.EXIT_OK, out)
+            self.assertTrue(out.strip().splitlines()[-1].startswith("ok "))
+            with self.assertRaisesRegex(prepare.StepError, "changed while they were copied"):
+                prepare.copy_game(game, data, rt, 0.0, prepare.SUPPORTED_XBE_SHA256)
+            self.assertFalse((data / "game").exists())
+            prepare.copy_game(game, data, rt, 0.0, digest)
+            self.assertEqual(prepare.sha256_file(data / "game" / "default.xbe"), digest)
+
+    def test_europe_uses_its_own_hashed_sources_and_host_object(self):
+        rt = runtime_with_id(self.root)
+        game = self.root / "eu"
+        game.mkdir()
+        (game / "default.xbe").write_bytes(b"European build")
+        digest = prepare.sha256_file(game / "default.xbe")
+        gen = self.root / "generated"
+        gen.mkdir()
+        src = gen / "recomp_0000.c"
+        src.write_bytes(b"int eu;")
+        sdk = rt / "sdk" / "lib"
+        sdk.mkdir(parents=True)
+        (sdk / "main-eu-au.o").write_bytes(b"european host")
+        (rt / "gen_hashes-eu-au.json").write_text(json.dumps({src.name: prepare.sha256_file(src)}))
+        (rt / "gen_hashes.json").write_text(json.dumps({src.name: "0" * 64}))
+        with mock.patch.object(prepare, "EU_XBE_SHA256", digest, create=True):
+            rc, out = self.run_main("--check", "--game", str(game), "--runtime", str(rt))
+            self.assertEqual(rc, prepare.EXIT_OK, out)
+            self.assertIn("Europe/Australia", out)
+            self.assertEqual(prepare.verify_generated(gen, rt, digest), [src])
+            with self.assertRaisesRegex(prepare.StepError, "1 different"):
+                prepare.verify_generated(gen, rt, prepare.USA_XBE_SHA256)
+            self.assertEqual(prepare.profile_link_objects(["main.o", "common.o"], digest),
+                             ["main-eu-au.o", "common.o"])
+            self.assertEqual(prepare.profile_link_objects(["main.o", "common.o"], prepare.USA_XBE_SHA256),
+                             ["main.o", "common.o"])
+            (sdk / "main-eu-au.o").unlink()
+            rc, out = self.run_main("--game", str(game), "--runtime", str(rt), "--data", str(self.root / "data"))
+            self.assertEqual(rc, prepare.EXIT_FAILED, out)
+            self.assertIn("incomplete", out)
+            self.assertFalse((self.root / "data" / "build").exists())
 
     def test_new_release_removes_the_old_marker_before_building(self):
         rt = runtime_with_id(self.root, "0.2.0-new")
@@ -200,7 +292,7 @@ class PrepareTests(unittest.TestCase):
         digest = prepare.hashlib.sha256(xbe).hexdigest()
         with mock.patch.object(prepare, "SUPPORTED_XBE_SHA256", digest), redirect_stdout(io.StringIO()) as buf:
             prepare.check_input(iso, rt, self.root / "tmp")
-            prepare.copy_game(iso, data, rt, 0.0)
+            prepare.copy_game(iso, data, rt, 0.0, digest)
         self.assertEqual((data / "game" / "default.xbe").read_bytes(), xbe)
         self.assertEqual((data / "game" / "readme.txt").read_bytes(), b"hi" * 3000)
         self.assertFalse((data / "game.partial").exists())
