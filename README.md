@@ -9,7 +9,7 @@
 [![Method](https://img.shields.io/badge/Method-x86%20%E2%86%92%20C%20static%20recomp-7a1022?style=for-the-badge)](#-the-ritual-how-it-works)
 [![Toolkit](https://img.shields.io/badge/Toolkit-xboxrecomp-b8954f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sp00nznet/xboxrecomp)
 <br>
-[![Status](https://img.shields.io/badge/Status-Early%20bring--up-a3485a?style=flat-square)](#-the-hunters-log-roadmap)
+[![Status](https://img.shields.io/badge/Status-Test%20release%20v0.1.0-a3485a?style=flat-square)](https://github.com/johnatan28/GabrielRecomp/releases/latest)
 [![XDK](https://img.shields.io/badge/XDK-5788-3a0d12?style=flat-square)](#-the-quarry)
 [![Serial](https://img.shields.io/badge/Serial-VU--041-3a0d12?style=flat-square)](#-the-quarry)
 [![License](https://img.shields.io/badge/License-GPL--3.0-b8954f?style=flat-square)](./LICENSE)
@@ -51,9 +51,9 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **Not playable yet.** The project is in early bring-up (see the [roadmap](#-the-hunters-log-roadmap)). There are no releases yet. Watch / star the repo to know when the first one lands.
+> **First test release: [v0.1.0](https://github.com/johnatan28/GabrielRecomp/releases/latest).** It plays, but it is a work in progress: some cutscenes stutter and the 3D weapon preview in the inventory is very dark. Bug reports with the logs (`recompdata\logs`) are welcome.
 
-When it is playable, you will need:
+You will need:
 
 | | |
 |---|---|
@@ -61,6 +61,10 @@ When it is playable, you will need:
 | 💿 **Your copy** | A dump of **your own disc**: a full ISO (Redump), an XISO, or an extracted folder with `default.xbe` + `data/` + `media/` |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
 | 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
+
+**On its own:** download `GabrielRecomp-vX.Y.Z-windows-x64.zip` from [Releases](https://github.com/johnatan28/GabrielRecomp/releases/latest), extract it anywhere you can write to, start `GabrielRecomp.exe`, choose your disc image or folder and press **Install**. The game is built on your PC from your copy (about 5 minutes, once; nothing is downloaded), then **Play**. Everything stays in the `recompdata` folder beside the exe. The download contains no game code or game files.
+
+Options (all off = the original game): resolution 1x–4x of 640×480, wide screens (black bars, blurred sides, zoom or stretch), VSync and fullscreen (F11 / Alt+Enter in game).
 
 ---
 
