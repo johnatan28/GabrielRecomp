@@ -1,5 +1,5 @@
 @echo off
-rem Escolhe a escala interna e o preenchimento da janela e abre o jogo (sessao isolada, som ligado, save da missao 1).
+rem Lancamento bloqueado: copia de save nao isola imagens de particao.
 cd /d "%~dp0.."
 title Van Helsing recomp - escolher qualidade
 echo.

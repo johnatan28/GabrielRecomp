@@ -15,10 +15,35 @@ CMD = [sys.executable, FAKE, "ok", "120"]
 
 
 class Session(unittest.TestCase):
+    def test_partition_preflight_blocks_injected_command(self):
+        with mock.patch.object(session.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(HarnessError, "(?i)partition"):
+                session.start("unsafe", exe_cmd=["arbitrary.exe"], preflight=False, sessions_dir=self.sd)
+        self.assertFalse((self.sd / "unsafe").exists())
+        popen.assert_not_called()
+
+    def test_play_blocks_before_gui_or_launch(self):
+        unmarked = Path(self.tmp.name) / "unmarked.exe"
+        unmarked.write_bytes(b"MZ old build")
+        with mock.patch.object(session, "bring_to_front") as gui, \
+                mock.patch.object(runner, "DEFAULT_EXE", unmarked), \
+                mock.patch.object(session.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(HarnessError, "(?i)partition"):
+                session.play(seed=None)
+        gui.assert_not_called()
+        popen.assert_not_called()
+
     def setUp(self):
+        if self._testMethodName not in ("test_partition_preflight_blocks_injected_command", "test_play_blocks_before_gui_or_launch"):
+            gate = mock.patch.object(runner, "partition_preflight")
+            gate.start()
+            self.addCleanup(gate.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.sd = Path(self.tmp.name) / "s"
+        root = mock.patch.object(session, "ROOT", Path(self.tmp.name))
+        root.start()
+        self.addCleanup(root.stop)
         self.pids = []
         self.spawned = []
         self.addCleanup(self.cleanup)
@@ -41,7 +66,7 @@ class Session(unittest.TestCase):
 
     def test_start_isolates_env_and_save(self):
         st = self.start()
-        self.assertEqual(st["env"]["RECOMP_SAVE_DIR"], "<session>\save")
+        self.assertEqual(st["env"]["RECOMP_SAVE_DIR"], "<session>\\save")
         self.assertTrue(st["env"]["RECOMP_PAD_LIVE"].endswith("pad_live.txt") or "<session>" in st["env"]["RECOMP_PAD_LIVE"])
         self.assertTrue((self.sd / "t1" / "save").is_dir())
 
@@ -81,6 +106,7 @@ class Session(unittest.TestCase):
         (self.sd / "t1" / "save" / "UDATA" / "56550029").mkdir(parents=True)
         (self.sd / "t1" / "save" / "UDATA" / "56550029" / "SaveMeta.xbx").write_bytes(b"x")
         target = session.ROOT / "logs" / "save_backup_unittest"
+        target.parent.mkdir(parents=True, exist_ok=True)
         self.addCleanup(lambda: shutil.rmtree(target, ignore_errors=True))
         with mock.patch.object(runner, "kill_tree", wraps=runner.kill_tree) as k:
             self.pids.clear()                 # pretend it is already dead so stop does not spin

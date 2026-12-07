@@ -3,8 +3,7 @@
 Guarantees (each locked by a test in harness/tests):
 - The child gets a SCRUBBED environment: no RECOMP_*/VH_* from the host leaks in, so a run is
   reproducible from its manifest alone.
-- The user's real save is never touched: every run gets its own RECOMP_SAVE_DIR (optionally seeded
-  from a saved checkpoint copy).
+- Launches need a build with isolated partition images (ISOLATION_MARKER); older builds are BLOCKED.
 - Only our own process tree is killed (`taskkill /PID <pid> /T /F`, never by image name). Another
   GabrielRecomp.exe already running (a playtest) -> the run is BLOCKED, not interrupted.
   If the process table cannot be read, that is BLOCKED_UNKNOWN: unknown is never free.
@@ -33,6 +32,39 @@ PROFILES = HARNESS / "profiles.toml"
 BASELINES = HARNESS / "baselines"
 IMAGE = "GabrielRecomp.exe"
 MAX_SAVE_DIR_LEN = 140          # the toolkit rejects RECOMP_SAVE_DIR longer than MAX_PATH-96 = 164
+
+
+# Compiled into builds whose main.c passes RECOMP_PARTITION_ROOT to the toolkit and refuses a
+# non-absolute one (src/vh_launch.c). Older builds put the partition images in the shared
+# %LOCALAPPDATA%\xboxrecomp folder whatever RECOMP_SAVE_DIR says, so they must not be launched.
+ISOLATION_MARKER = b"GabrielRecomp-isolated-roots-v1"
+MARKER_CHUNK = 1 << 20
+
+
+def exe_has_isolation_marker(exe: Path) -> bool:
+    """One pass over the file, O(size) time and O(MARKER_CHUNK) memory; a marker split across
+    two reads is still found because the previous chunk's tail is kept."""
+    keep = len(ISOLATION_MARKER) - 1
+    tail = b""
+    try:
+        with open(exe, "rb") as f:
+            while chunk := f.read(MARKER_CHUNK):
+                if ISOLATION_MARKER in tail + chunk:
+                    return True
+                tail = chunk[-keep:]
+    except OSError:
+        return False
+    return False
+
+
+def partition_preflight(exe: Path | None = None, exe_cmd: list[str] | None = None) -> None:
+    """Deny a launch unless the binary is one that keeps partition images in the run's own folder."""
+    if exe_cmd:
+        raise HarnessError("BLOCKED: partition isolation cannot be verified for a custom command (exe_cmd)")
+    exe = Path(exe) if exe else DEFAULT_EXE
+    if not exe_has_isolation_marker(exe):
+        raise HarnessError(f"BLOCKED: {rel(exe)} is not a build with isolated partition images "
+                           f"(marker missing); rebuild before launching the game")
 
 # Host variables a child legitimately needs (DLL search, temp, profile dirs). Nothing else is inherited.
 HOST_ENV_KEEP = ("SystemRoot", "SYSTEMROOT", "windir", "PATH", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
@@ -81,7 +113,7 @@ def validate_scenario(scn: dict, name: str | None = None) -> list[str]:
     for key in scn.get("env", {}):
         if not key.startswith(("RECOMP_", "VH_")):
             errs.append(f"env {key}: only RECOMP_* and VH_* may be set")
-    for k in ("RECOMP_SAVE_DIR",):
+    for k in ("RECOMP_SAVE_DIR", "RECOMP_PARTITION_ROOT"):
         if k in scn.get("env", {}):
             errs.append(f"env {k} is owned by the harness (isolated save per run)")
     for s in scn.get("screenshots_at_s", []):
@@ -109,8 +141,10 @@ def build_env(scn: dict, profile: str | None, save_dir: Path, host: Mapping[str,
         env["RECOMP_PAD_SCRIPT"] = "@" + str(pad_file)
     if scn.get("mute"):
         env["RECOMP_HEADLESS"] = "1"
-    env["RECOMP_SAVE_DIR"] = str(save_dir)
     env = {k: v.replace("{run}", str(save_dir.parent)) for k, v in env.items()}   # e.g. RECOMP_AUDIO_WAV = "{run}\audio.wav"
+    # Harness-owned roots override values supplied by profiles or scenarios.
+    env["RECOMP_SAVE_DIR"] = str(save_dir)
+    env["RECOMP_PARTITION_ROOT"] = str(save_dir.parent / "partitions")
     return env
 
 
@@ -245,6 +279,10 @@ def run_scenario(scn_name: str, *, profile: str | None = None, exe: Path | None 
         return finish("BLOCKED", [{"id": "preflight", "state": checks.BLOCKED, "detail": reason}], None, reason)
 
     # ---- preflight ----
+    try:
+        partition_preflight(exe, exe_cmd)
+    except HarnessError as e:
+        return blocked(str(e))
     if not exe_cmd and not exe.exists():
         return blocked(f"exe not found: {rel(exe)} (build it first; see AGENTS.md section 3)")
     if not exe_cmd and not (ROOT / "game" / "default.xbe").exists():

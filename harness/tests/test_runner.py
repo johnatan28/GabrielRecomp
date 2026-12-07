@@ -55,6 +55,10 @@ class RunnerBase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        for name, value in (("ROOT", self.root), ("append_ledger", mock.Mock())):
+            patcher = mock.patch.object(runner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.scn_dir = self.root / "scenarios"
         self.scn_dir.mkdir()
         self.runs = self.root / "runs"
@@ -70,7 +74,8 @@ class RunnerBase(unittest.TestCase):
     def run_fake(self, scn, mode="ok", secs=30, **kw):
         kw.setdefault("preflight", False)
         kw.setdefault("shots", False)
-        return runner.run_scenario(scn, exe_cmd=[sys.executable, FAKE, mode, str(secs)], runs_dir=self.runs, **kw)
+        with mock.patch.object(runner, "partition_preflight"):
+            return runner.run_scenario(scn, exe_cmd=[sys.executable, FAKE, mode, str(secs)], runs_dir=self.runs, **kw)
 
     def manifest(self, res):
         return read_json(Path(res["dir"]) / "run_manifest.json")
@@ -177,6 +182,29 @@ class Isolation(RunnerBase):
 
 
 class Blocking(RunnerBase):
+    def test_partition_preflight_blocks_real_exe_without_touching_seed(self):
+        exe = self.root / "old.exe"
+        exe.write_bytes(b"not executable")
+        with mock.patch.object(runner, "git_state", return_value={"commit": None, "dirty": None}), \
+                mock.patch.object(runner.subprocess, "Popen") as popen:
+            res = runner.run_scenario(self.scenario("real", extra='save_seed = "logs/no-seed"'),
+                                      exe=exe, preflight=False, runs_dir=self.runs)
+        self.assertEqual(res["verdict"], "BLOCKED")
+        self.assertIn("partition", self.manifest(res)["blocked_reason"].lower())
+        self.assertFalse((Path(res["dir"]) / "save").exists())
+        popen.assert_not_called()
+
+    def test_partition_preflight_blocks_command_injection_even_when_disabled(self):
+        with mock.patch.object(runner, "git_state", return_value={"commit": None, "dirty": None}), \
+                mock.patch.object(runner, "append_ledger"), \
+                mock.patch.object(runner.subprocess, "Popen") as popen:
+            res = runner.run_scenario(self.scenario("unsafe"), exe_cmd=["arbitrary.exe"],
+                                      preflight=False, runs_dir=self.runs)
+        self.assertEqual(res["verdict"], "BLOCKED")
+        self.assertIn("partition", self.manifest(res)["blocked_reason"].lower())
+        self.assertFalse((Path(res["dir"]) / "save").exists())
+        popen.assert_not_called()
+
     def test_other_instance_blocks_and_is_not_killed(self):
         with mock.patch.object(runner, "running_instances", return_value=[4242]), \
                 mock.patch.object(runner, "kill_tree") as kill:

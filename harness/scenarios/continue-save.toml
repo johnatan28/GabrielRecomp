@@ -5,7 +5,7 @@ duration_s = 200
 stall_secs = 90
 # Seed: a copy of the user's save (logs/save_backup_postboss, git-ignored). Despite the name, Continue loads the
 # checkpoint at the start of the Hyde fight (screenshots of run 261204-034257-continue-save-try2: cutscene, attack tutorial, HYDE bar), not the state after it. NOTE: its `gameplay` milestone (xam15_30.xib) is also opened by the title menu's backdrop, so it does not prove gameplay; the screenshots do.
-# The harness copies it into the run's own RECOMP_SAVE_DIR; the real save is never touched.
+# The harness copies it into RECOMP_SAVE_DIR; partition images are not isolated by that setting.
 # First real attempt (run 261204-033603-continue-postboss-try1): "Continue" loads the Notre Dame checkpoint
 # (gameplay bank xam15_30.xib), and any extra Start press PAUSES the game for the rest of the run.
 save_seed = "logs/save_backup_postboss"

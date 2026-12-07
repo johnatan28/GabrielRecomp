@@ -7,8 +7,7 @@ look at the window and decide the next press. Used to *produce* checkpoints (sav
     vh.py session status NAME
     vh.py session stop NAME [--save-as save_backup_Y]
 
-Same guarantees as `run`: isolated RECOMP_SAVE_DIR (optionally seeded with a COPY), scrubbed environment, refuses to
-start while another GabrielRecomp.exe runs, kills only its own process tree. A session never grades anything: it is a
+Launches are blocked until partition-image isolation is validated. A session never grades anything: it is a
 tool for getting somewhere, not evidence (no run_manifest, no verdict).
 """
 from __future__ import annotations
@@ -43,10 +42,14 @@ def _alive(pid: int) -> bool:
 def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | None = None,
           exe_cmd: list[str] | None = None, preflight: bool = True, sessions_dir: Path | None = None,
           mute: bool = True, extra_env: dict | None = None, dump: bool = False) -> dict:
+    exe = Path(exe) if exe else runner.DEFAULT_EXE
+    runner.partition_preflight(exe, exe_cmd)
+    for k in (extra_env or {}):
+        if not re.fullmatch(r"(RECOMP|VH|XBOX)_[A-Z0-9_]+", k) or k in ("RECOMP_SAVE_DIR", "RECOMP_PARTITION_ROOT", "RECOMP_PAD_LIVE"):
+            raise HarnessError(f"--set {k}: invalid name or harness-owned root/pad file")
     d = (sessions_dir or SESSIONS) / safe_id(name, "session name")
     if d.exists():
         raise HarnessError(f"session {name} already exists ({rel(d)}); stop it or pick another name")
-    exe = Path(exe) if exe else runner.DEFAULT_EXE
     if not exe_cmd:
         if not exe.exists():
             raise HarnessError(f"exe not found: {rel(exe)}")
@@ -79,8 +82,6 @@ def start(name: str, seed: str | None = None, profile: str = "dev", exe: Path | 
         (d / "dump").mkdir(exist_ok=True)
         env["VH_PRESENT_DUMP"] = str(d / "dump" / "f")
     for k, v in (extra_env or {}).items():
-        if not re.fullmatch(r"(RECOMP|VH|XBOX)_[A-Z0-9_]+", k) or k in ("RECOMP_SAVE_DIR", "RECOMP_PAD_LIVE"):
-            raise HarnessError(f"--set {k}: only RECOMP_*/VH_*/XBOX_* names, and not the save dir or pad file")
         env[k] = str(v)
     log = open(d / "run.log", "wb")
     proc = subprocess.Popen(exe_cmd or [str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log,
@@ -228,13 +229,13 @@ class MarkHotkey:
 
 def play(save_name: str | None = None, seed: str | None = "logs/save_backup_postboss", profile: str = "dev",
          extra_env: dict | None = None) -> int:
-    """A human plays: sound on, window in front, isolated save. When the game exits, print the triage of the log and keep
+    """A human plays: sound on, window in front. When the game exits, print the triage of the log and keep
     the session's save as logs/save_backup_<name> (never overwriting) so scenarios can be built from it."""
     stamp = time.strftime("%m%d_%H%M")
     name = f"p{stamp}"
     st = start(name, seed=seed if seed and (ROOT / seed).is_dir() else None, profile=profile, mute=False, extra_env=extra_env, dump=True)
-    print(f"Jogo aberto (pid {st['pid']}), save isolado em logs/harness/sessions/{name}/save")
-    print(f"Seed: {st['seed'] or 'nenhum (jogo novo)'}.  Seu save real nao e tocado.")
+    print(f"Jogo aberto (pid {st['pid']}), diretorio de save em logs/harness/sessions/{name}/save")
+    print(f"Seed: {st['seed'] or 'nenhum (jogo novo)'}. Saves e partition images ficam na pasta da sessão.")
     print("Feche a janela do jogo quando terminar (ou Ctrl+C aqui). Vou resumir a sessao e guardar o save.")
     if not bring_to_front():
         print("(nao consegui trazer a janela para a frente; procure na barra de tarefas)")

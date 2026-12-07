@@ -1,11 +1,35 @@
 # harness/ - bug-work harness for GabrielRecomp
 
+> **SAFETY STOP:** Real launches through `run`, `bug verify`, `session start` and `play` are blocked.
+> `RECOMP_SAVE_DIR` redirects title-save paths but does **not** establish isolation of partition images:
+> `src/main.c` now passes optional `RECOMP_PARTITION_ROOT` to `xbox_path_init`; old binaries still pass NULL.
+> The harness sets a separate per-run/session root, but this alone does not establish full write isolation.
+> Do not launch the game via shortcuts, scripts, the executable, or an old control build either. The harness
+> gate does not protect those other paths. A source change, executable timestamp, environment variable or
+> copied save alone is not proof of isolation. Validate the exact binary and all storage paths before lifting
+> the gate. Offline analysis remains available. Tests patch the gate only in-process for fake children (L0).
+
 Turns "play, look at a log, guess" into: **reproduce -> measure -> judge -> record evidence**, with the
 judging done by code (deterministic checks), not by whoever ran the game. Stdlib Python only
 (`py -3`, tomllib needs >= 3.11; Pillow is optional, used for screenshot checks).
 
 It covers the *bug loop*. Re-running the recompilation pipeline (parse -> disasm -> lift -> build) from
 scratch is a different job, done by the separate `recomp-engine` project; this harness starts from a built exe.
+
+## Standalone partition probe (not a game test)
+
+From an x64 MSVC developer prompt, compile in a disposable build directory. Set `REPO` to this repository
+and use the current toolkit checkout; the probe links the real `kernel_path.c`, with only logging and symbolic
+link lookup stubbed. For example (cmd.exe):
+
+```bat
+cl /nologo /D_CRT_SECURE_NO_WARNINGS /I"%REPO%\tools\xboxrecomp\src" "%REPO%\harness\tests\partition_probe.c" "%REPO%\tools\xboxrecomp\src\kernel\kernel_path.c" /Fe:partition_probe.exe /link shell32.lib shlwapi.lib
+python "%REPO%\harness\tests\check_partition_probe.py" partition_probe.exe
+```
+
+The checker uses temporary fixture directories, creates six sparse partition images, checks their translated
+paths and a disposable sentinel, and removes the fixtures. It does not validate the game binary, earlier
+initialization, symlinks/reparse points, failures, or the other host write routes; the safety stop remains.
 
 ## Daily loop
 
@@ -27,8 +51,8 @@ Exit codes of `run`/`bug verify`: 0 COMPLETED(_WITH_WARNINGS), 2 FAILED, 3 BLOCK
 
 1. Validates the scenario contract (all problems reported at once) and refuses to start if
    `GabrielRecomp.exe` is already running (a playtest of yours) or the process table can't be read.
-2. Gives the game its **own save dir** (`RECOMP_SAVE_DIR=<run>/save`, optionally seeded with a *copy* of a
-   checkpoint). Your real save is never touched.
+2. Sets `RECOMP_SAVE_DIR=<run>/save`, optionally seeded with a *copy* of a checkpoint. This does not isolate
+   partition images and does not guarantee protection of real data; real launches are currently blocked.
 3. Starts the exe with a **scrubbed environment**: only the profile's `RECOMP_*`/`VH_*` variables plus a small host
    allowlist. A `RECOMP_X` left in your shell cannot leak into a run.
 4. Feeds input through the toolkit's `RECOMP_PAD_SCRIPT` (explicit steps + an optional seeded "monkey" generator that never
@@ -103,14 +127,14 @@ positive test, a negative test and (if it protects a decision) a mutant in `muta
 
 ## Sessions: playing by hand to produce a checkpoint
 
-`vh.py session start NAME --seed logs/save_backup_X` keeps a real game alive (isolated save, scrubbed env, refuses to start
+When the safety blocker is resolved, `vh.py session start NAME --seed logs/save_backup_X` is intended to keep a game alive (separate title-save directory, scrubbed env, refuses to start
 beside another game); `session press NAME lup:2000 a:200 ...` feeds `RECOMP_PAD_LIVE`; `session shot NAME` captures the window
 (restoring it if it opened minimized, without stealing focus); `session status NAME`; `session stop NAME [--save-as save_backup_Y]`
 copies the session's save to `logs/` (never overwrites). A session is a tool, not evidence: no verdict, no manifest.
 Blind play is slow: one screenshot per move, fixed camera cuts. Do not trust a session summary you did not see: the image-analysis step can return nothing; look at the shots.
 
-**Jogar de verdade:** o atalho `Van Helsing - Jogar` na area de trabalho (`harness/play.bat`, = `vh.py play`) abre o jogo com
-som, save isolado copiado de `logs/save_backup_postboss` (`--seed` troca) e, ao fechar a janela do jogo, imprime o resumo da
+**Jogar de verdade (bloqueado):** o atalho `Van Helsing - Jogar` (`harness/play.bat`, = `vh.py play`) normalmente abriria o jogo com
+som e uma copia de `logs/save_backup_postboss` (`--seed` troca), sem garantir isolamento das particoes. Ao fechar, imprimiria o resumo da
 sessao e guarda o save em `logs/save_backup_play_<MMDD_HHMM>` (`--save-as` escolhe o nome; nunca sobrescreve).
 
 **Audio por canal:** `vh.py audio <wav>` procura cliques isolados por canal no WAV do mix do APU (`RECOMP_AUDIO_WAV`, perfil

@@ -72,6 +72,8 @@ def cmd_run(a):
                               duration=a.duration, shots=not a.no_shots)
     print((Path(res["dir"]) / "summary.md").read_text(encoding="utf-8"))
     print(f"evidence: {res['dir']}")
+    if res["verdict"] == "BLOCKED":
+        return 3
     expected = runner.load_scenario(a.scenario).get("expect_verdict")
     if expected:      # negative fixture: the *expected* verdict is the pass condition
         ok = res["verdict"] == expected
@@ -246,7 +248,7 @@ def cmd_session(a):
     if a.sub == "start":
         st = session.start(a.name, seed=a.seed, profile=a.profile, exe=Path(a.exe) if a.exe else None,
                            extra_env=_kv(a.set))
-        print(f"session {a.name} started, pid {st['pid']} (save isolated under logs/harness/sessions/{a.name}/save)")
+        print(f"session {a.name} started, pid {st['pid']} (title-save directory under logs/harness/sessions/{a.name}/save)")
     elif a.sub == "press":
         print(f"queued {session.press(a.name, a.buttons)} press(es)")
     elif a.sub == "shot":
@@ -331,7 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     fl.add_argument("--control", nargs=4, type=int, required=True, metavar=("X0", "Y0", "X1", "Y1"))
     fl.add_argument("--threshold", type=float, default=8.0, help="luma levels of local contrast change")
     fl.set_defaults(fn=cmd_flicker_roi)
-    pl = sub.add_parser("play", help="play by hand: sound on, isolated save, summary + save kept when you close the game")
+    pl = sub.add_parser("play", help="play by hand (currently blocked: partition isolation not established)")
     pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
     pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")
     pl.add_argument("--profile", default="dev")
