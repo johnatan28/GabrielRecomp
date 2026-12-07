@@ -1,3 +1,125 @@
+diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
+index bd36f2a..840cb6c 100644
+--- a/src/apu/apu_dsp.c
++++ b/src/apu/apu_dsp.c
+@@ -26,6 +26,7 @@
+ #include "fpconv.h"
+ 
+ #include <stdlib.h>
++#include <math.h>
+ #include <string.h>
+ 
+ /* ── DSP command doorbell acknowledgement ────────────────────────────────
+@@ -114,6 +115,44 @@ static int mcpx_apu_mixdown_all(void)
+     return on;
+ }
+ 
++/* Where each bin goes in the stereo mixdown: gain to the left and to the right.
++ *
++ * RECOMP_APU_MIXDOWN=xbox (default) follows the XDK's DSMIXBIN layout:
++ *   0 FL -> L, 1 FR -> R, 2 CENTER -> both at 0.707, 3 LFE -> dropped (stereo downmix),
++ *   4 BL -> L, 5 BR -> R, 6..9 crosstalk (3D) FL/FR/BL/BR -> L/R/L/R,
++ *   10 I3DL2 -> dropped (it is the mono send INTO the reverb; the dry sound is in the bins above),
++ *   11.. FXSEND_n -> paired from 11: FXSEND_0 L, FXSEND_1 R, ...
++ * RECOMP_APU_MIXDOWN=evenodd is the previous rule (even bins left, odd right), which sent the LFE bin -- hiss in
++ * Van Helsing, hf/rms 0.5-0.9 -- to the right ear only, the centre to the left only, and swapped every FX send pair.
++ * Measured with RECOMP_APU_BIN_STATS. */
++static float s_mix_gain[NUM_MIXBINS][2];
++static int s_mix_ready;
++
++static void mixdown_init(void)
++{
++    const char *e = getenv("RECOMP_APU_MIXDOWN");
++    int b, evenodd = e && !strcmp(e, "evenodd");
++    for (b = 0; b < NUM_MIXBINS; b++) {
++        float l = 0, r = 0;
++        if (evenodd) {
++            if (b & 1) r = 1; else l = 1;
++        } else if (b == 2) {
++            l = r = 0.7071f;
++        } else if (b == 3 || b == 10) {
++            /* LFE and the reverb send: not heard in a stereo downmix */
++        } else if (b < 10) {
++            if (b & 1) r = 1; else l = 1;
++        } else {
++            if ((b - 11) & 1) r = 1; else l = 1;
++        }
++        s_mix_gain[b][0] = l;
++        s_mix_gain[b][1] = r;
++    }
++    fprintf(stderr, "[APU] stereo mixdown: %s\n", evenodd ? "evenodd (even bins left, odd right)"
++            : "xbox (DSMIXBIN layout: LFE and I3DL2 send dropped, centre to both, FX sends paired from 11)");
++    s_mix_ready = 1;
++}
++
+ /* GPRST (GP region + 0xFFFC): the GP runs only with both reset bits set, as
+  * in xemu's gp_write. Nothing else models the GP, so this is kept for the
+  * =auto ack alone. Before the first write the GP counts as running: a title
+@@ -229,6 +268,43 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
+     (void)d;
+ }
+ 
++/* RECOMP_APU_BIN_STATS=<seconds>: every that many seconds, per mixbin with any signal, its RMS and the RMS of its
++ * sample-to-sample difference (high-frequency content: hiss, crackle) -- which bin a sound or a noise is in, and so
++ * which ear the even-left/odd-right mixdown below sends it to. Values x1000 of full scale. */
++static void bin_stats(float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
++{
++    static int period = -1;
++    static double sq[NUM_MIXBINS], dq[NUM_MIXBINS];
++    static float prev[NUM_MIXBINS];
++    static long n;
++    int b, i;
++    if (period < 0) {
++        const char *e = getenv("RECOMP_APU_BIN_STATS");
++        period = e ? atoi(e) * 48000 : 0;
++    }
++    if (!period) return;
++    for (b = 0; b < NUM_MIXBINS; b++)
++        for (i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++            float v = mixbins[b][i], dv = v - prev[b];
++            sq[b] += (double)v * v;
++            dq[b] += (double)dv * dv;
++            prev[b] = v;
++        }
++    n += NUM_SAMPLES_PER_FRAME;
++    if (n >= period) {
++        char line[1600];
++        int len = snprintf(line, sizeof line, "[APU-BINS] %lds:", n / 48000);
++        for (b = 0; b < NUM_MIXBINS; b++) {
++            double r = sqrt(sq[b] / n) * 1000.0, h = sqrt(dq[b] / n) * 1000.0;
++            if (r >= 0.05 && len < (int)sizeof line - 40)
++                len += snprintf(line + len, sizeof line - len, " b%d=%.2f/hf%.2f", b, r, h);
++            sq[b] = dq[b] = 0;
++        }
++        fprintf(stderr, "%s\n", line);
++        n = 0;
++    }
++}
++
+ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+                          float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
+ {
+@@ -248,6 +324,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+ 
+     int off = (d->ep_frame_div % 8) * NUM_SAMPLES_PER_FRAME;
+ 
++    bin_stats(mixbins);
+     if (d->monitor.point != MCPX_APU_DEBUG_MON_VP) {
+         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+             /* Bins 2..31 used to be computed and then dropped on the floor.
+@@ -281,9 +358,10 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+             if (mcpx_apu_mixdown_all()) {
+                 left = 0.0f;
+                 right = 0.0f;
++                if (!s_mix_ready) mixdown_init();
+                 for (int b = 0; b < NUM_MIXBINS; ++b) {
+-                    if (b & 1) right += mixbins[b][i];
+-                    else       left  += mixbins[b][i];
++                    left  += s_mix_gain[b][0] * mixbins[b][i];
++                    right += s_mix_gain[b][1] * mixbins[b][i];
+                 }
+             } else {
+                 left = mixbins[0][i];
 diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
 index c366f49..61f1fc6 100644
 --- a/src/apu/apu_vp.c
@@ -106,6 +228,54 @@ index c366f49..61f1fc6 100644
          break;
      case NV1BA0_PIO_SET_VOICE_TAR_VOLB:
          voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+diff --git a/src/apu/apu_xaudio2.c b/src/apu/apu_xaudio2.c
+index e725646..0e78779 100644
+--- a/src/apu/apu_xaudio2.c
++++ b/src/apu/apu_xaudio2.c
+@@ -173,6 +173,13 @@ int xa2_is_active(void)
+  * kept, not padded or dropped. Returns 1 if every sample was accepted; 0 if
+  * the voice already had every buffer queued when one filled, in which case
+  * that buffer is discarded (pacing by queue depth is what prevents it). */
++/* RECOMP_AUDIO_DEV_RAW=<file>: every buffer actually handed to the voice, raw 48 kHz stereo s16 -- what the speakers
++ * get, unlike RECOMP_AUDIO_WAV (the mix, which also holds the buffers dropped below). Drops are logged as [XA2] drop. */
++static FILE *g_dev_raw;
++static int g_dev_raw_tried;
++static unsigned g_xa2_drops;
++static ULONGLONG g_xa2_drop_logged;
++
+ int xa2_submit_samples(const int16_t *samples, int num_samples)
+ {
+     XAUDIO2_VOICE_STATE state;
+@@ -197,13 +204,28 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
+         g_xa2_fill = 0;
+         IXAudio2SourceVoice_GetState(g_xa2_source, &state,
+                                      XAUDIO2_VOICE_NOSAMPLESPLAYED);
+-        if ((int)state.BuffersQueued >= XA2_NUM_BUFS) { ok = 0; continue; }
++        if ((int)state.BuffersQueued >= XA2_NUM_BUFS) {
++            ULONGLONG now = GetTickCount64();
++            g_xa2_drops++;
++            if (now - g_xa2_drop_logged >= 1000) {
++                g_xa2_drop_logged = now;
++                fprintf(stderr, "[XA2] drop x%u (queue full, %d samples discarded each)\n", g_xa2_drops, XA2_BUF_SAMPLES);
++            }
++            ok = 0;
++            continue;
++        }
+ 
+         memset(&xbuf, 0, sizeof(xbuf));
+         xbuf.AudioBytes = XA2_BUF_SAMPLES * XA2_CHANNELS * sizeof(int16_t);
+         xbuf.pAudioData = (const BYTE *)g_xa2_bufs[idx];
+         hr = IXAudio2SourceVoice_SubmitSourceBuffer(g_xa2_source, &xbuf, NULL);
+         if (FAILED(hr)) { ok = 0; continue; }
++        if (!g_dev_raw_tried) {
++            const char *e = getenv("RECOMP_AUDIO_DEV_RAW");
++            g_dev_raw_tried = 1;
++            if (e && *e) g_dev_raw = fopen(e, "wb");
++        }
++        if (g_dev_raw) fwrite(g_xa2_bufs[idx], 1, xbuf.AudioBytes, g_dev_raw);
+ 
+         g_xa2_next_buf = (idx + 1) % XA2_RING;
+         g_xa2_frames_written++;
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
 index b6e73e0..54145d4 100644
 --- a/src/kernel/kernel_bridge.c
