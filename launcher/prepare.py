@@ -441,15 +441,41 @@ def run_module(argv: list[str]) -> int:
     return 0
 
 
+def check_only(game: Path, runtime: Path) -> int:
+    """--check: is this the supported copy? Reads the copy, writes nothing that stays."""
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="gabrielrecomp-check-") as tmp:
+        check_input(game, runtime, Path(tmp))
+    OUT.line("ok " + RELEASE_NAME)
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--run-module"]:
         return run_module(argv[1:])
     ap = argparse.ArgumentParser(prog="prepare")
+    ap.add_argument("--check", action="store_true", help="only check the copy; needs no --data")
     ap.add_argument("--game", required=True)
-    ap.add_argument("--data", required=True)
+    ap.add_argument("--data")
     ap.add_argument("--runtime", required=True)
     a = ap.parse_args(argv)
+    if a.check:
+        game, runtime = Path(a.game), Path(a.runtime)
+        if not (game.is_absolute() and runtime.is_absolute()):
+            OUT.line("--game and --runtime must be absolute paths")
+            return EXIT_FAILED
+        try:
+            return check_only(game, runtime)
+        except WrongInput as e:
+            OUT.line("wrong-input game %s" % e)
+            return EXIT_WRONG_INPUT
+        except (StepError, OSError) as e:
+            OUT.line("wrong-input game That copy could not be read (%s)." % e)
+            return EXIT_WRONG_INPUT
+    if not a.data:
+        OUT.line("--data is required")
+        return EXIT_FAILED
     game, data, runtime = Path(a.game), Path(a.data), Path(a.runtime)
     if not (game.is_absolute() and data.is_absolute() and runtime.is_absolute()):
         OUT.line("--game, --data and --runtime must be absolute paths")

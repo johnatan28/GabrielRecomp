@@ -10,7 +10,9 @@
  *       the video options of <data>\settings.ini, no window of its own.
  *   GabrielRecomp.exe            (double-click, or Easy Setup skipped)
  *   GabrielRecomp.exe --options [--game=... --data ...]
- *       shows the options window first; Play there starts the game. Without
+ *       shows the window first: when the game is not built yet it asks for the
+ *       player's disc image or folder, checks it and runs the setup step with a
+ *       progress bar (the same step as --prepare); then the options and Play. Without
  *       --data the data folder is RECOMPLAUNCHER_DATA, else <exe folder>\recompdata
  *       (the folder RecompLauncher uses), so both find the same build and saves.
  *
@@ -22,45 +24,10 @@
 #include <wchar.h>
 #include "vh_launch.h"
 #include "vh_options_window.h"
+#include "vh_proc.h"
 #include "vh_settings.h"
 
 #define STUB_GAME_EXE L"GabrielRecomp-game.exe"
-
-/* Appends one argument to cmd with the quoting CommandLineToArgvW undoes:
- * backslashes are literal except before a quote, where each one doubles. */
-static int append_arg(wchar_t *cmd, size_t n, const wchar_t *arg)
-{
-    size_t len = wcslen(cmd);
-    const wchar_t *p;
-
-    if (len && len + 1 < n)
-        cmd[len++] = L' ';
-    if (len + 1 >= n)
-        return -1;
-    cmd[len++] = L'"';
-    for (p = arg;; p++) {
-        size_t bs = 0;
-        while (*p == L'\\') {
-            p++;
-            bs++;
-        }
-        if (*p == 0) {
-            bs *= 2;                       /* before the closing quote */
-        } else if (*p == L'"') {
-            bs = bs * 2 + 1;               /* before an escaped quote */
-        }
-        if (len + bs + 2 >= n)
-            return -1;
-        while (bs--)
-            cmd[len++] = L'\\';
-        if (*p == 0)
-            break;
-        cmd[len++] = *p;
-    }
-    cmd[len++] = L'"';
-    cmd[len] = 0;
-    return 0;
-}
 
 static void say(const char *msg)
 {
@@ -79,40 +46,10 @@ static void say(const char *msg)
 /* Runs cmd (no window when quiet), waits, returns its exit code or -1. */
 static int run_child(const wchar_t *app, wchar_t *cmd, int quiet)
 {
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
-    HANDLE job = CreateJobObjectW(NULL, NULL);
-    DWORD code = (DWORD)-1;
-
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    if (job) {
-        memset(&lim, 0, sizeof lim);
-        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
-    }
-    if (!CreateProcessW(app, cmd, NULL, NULL, TRUE,
-                        CREATE_SUSPENDED | (quiet ? CREATE_NO_WINDOW : 0),
-                        NULL, NULL, &si, &pi)) {
-        if (job)
-            CloseHandle(job);
+    VhChild c;
+    if (vh_child_start(&c, app, cmd, quiet, 0))
         return -1;
-    }
-    if (job)
-        AssignProcessToJobObject(job, pi.hProcess);
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    if (job)
-        CloseHandle(job);
-    return (int)code;
+    return vh_child_finish(&c);
 }
 
 static int env_is(const wchar_t *name, const wchar_t *value)
@@ -124,8 +61,8 @@ static int env_is(const wchar_t *name, const wchar_t *value)
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
 {
-    static wchar_t self[MAX_PATH * 2], dir[MAX_PATH * 2], app[MAX_PATH * 2], script[MAX_PATH * 2];
-    static wchar_t runtime[MAX_PATH * 2], cmd[8192], opt[MAX_PATH * 2 + 16];
+    static wchar_t self[MAX_PATH * 2], dir[MAX_PATH * 2], app[MAX_PATH * 2];
+    static wchar_t cmd[VH_CMD_MAX], opt[MAX_PATH * 2 + 16];
     static wchar_t data[MAX_PATH * 2], game[MAX_PATH * 2], ini[MAX_PATH * 2];
     int argc = 0, rc, i, j, options = 0, built;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -160,18 +97,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
     *slash = 0;
 
     if (a.prepare) {
-        _snwprintf_s(runtime, MAX_PATH * 2, _TRUNCATE, L"%s\\runtime", dir);
-        _snwprintf_s(app, MAX_PATH * 2, _TRUNCATE, L"%s\\python\\python.exe", runtime);
-        _snwprintf_s(script, MAX_PATH * 2, _TRUNCATE, L"%s\\prepare\\prepare.py", runtime);
-        cmd[0] = 0;
-        if (append_arg(cmd, 8192, app) || append_arg(cmd, 8192, L"-X") || append_arg(cmd, 8192, L"utf8")
-            || append_arg(cmd, 8192, script)) {
-            say("Command line too long.");
-            return 1;
-        }
-        _snwprintf_s(opt, MAX_PATH * 2 + 16, _TRUNCATE, L"--game=%s", a.game);
-        if (append_arg(cmd, 8192, opt) || append_arg(cmd, 8192, L"--data") || append_arg(cmd, 8192, a.data)
-            || append_arg(cmd, 8192, L"--runtime") || append_arg(cmd, 8192, runtime)) {
+        if (vh_prepare_cmd(app, cmd, VH_CMD_MAX, dir, a.game, a.data)) {
             say("Command line too long.");
             return 1;
         }
@@ -200,7 +126,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
     built = GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES;
 
     if (options || !a.has_game) {
-        if (!vh_options_window(ini, data, built))
+        VhWindowArgs w;
+        w.dir = dir;
+        w.data = data;
+        w.ini = ini;
+        w.built = built;
+        if (!vh_options_window(&w))
             return 0;
     } else if (!built) {
         say("The game has not been built on this PC yet. Run its setup in RecompLauncher.");
@@ -214,8 +145,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
 
     cmd[0] = 0;
     _snwprintf_s(opt, MAX_PATH * 2 + 16, _TRUNCATE, L"--game=%s", game);
-    if (append_arg(cmd, 8192, app) || append_arg(cmd, 8192, opt) || append_arg(cmd, 8192, L"--data")
-        || append_arg(cmd, 8192, data))
+    if (vh_append_arg(cmd, VH_CMD_MAX, app) || vh_append_arg(cmd, VH_CMD_MAX, opt)
+        || vh_append_arg(cmd, VH_CMD_MAX, L"--data") || vh_append_arg(cmd, VH_CMD_MAX, data))
         return 1;
     LocalFree(argv);
     rc = run_child(app, cmd, 0);

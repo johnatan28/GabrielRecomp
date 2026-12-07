@@ -1,0 +1,29 @@
+If Windows or your antivirus warns about GabrielRecomp
+=====================================================
+
+Why it happens
+--------------
+GabrielRecomp.exe is a new program that isn't signed with a paid code-signing certificate and that
+few people have downloaded yet. Windows SmartScreen and many antivirus programs warn about anything
+like that. It also does things that look unusual for a game: on the first start it builds the game
+code from your disc with the compiler that comes with it (runtime\toolchain: clang.exe, ld.lld.exe),
+using the Python that comes with it (runtime\python), and then runs the program it built
+(recompdata\build\GabrielRecomp-game.exe). None of it touches anything outside this folder, and
+nothing is downloaded.
+
+If you see "Windows protected your PC" (SmartScreen)
+----------------------------------------------------
+Click "More info", then "Run anyway". It only asks once for that file.
+To avoid it for the whole folder: before unzipping, right-click the downloaded .zip, choose
+Properties, tick "Unblock" at the bottom and press OK. Then unzip.
+
+If your antivirus quarantined or deleted a file
+-----------------------------------------------
+1. Note which file it named (usually GabrielRecomp.exe, GabrielRecomp-game.exe, clang.exe or ld.lld.exe).
+2. Open the antivirus and find its quarantine or "protection history" (Windows Security: Virus &
+   threat protection, Protection history), restore the file and allow it.
+3. Better: add an exclusion for this whole folder, then install again.
+If the install stops while building, an antivirus that holds every new file for a scan is the usual
+cause: the setup step's log is recompdata\logs\prepare.log.
+
+You can check the source: every file in this release is built from the public repository.

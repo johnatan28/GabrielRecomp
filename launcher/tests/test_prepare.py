@@ -178,6 +178,31 @@ class PrepareTests(unittest.TestCase):
         self.assertIn("skipping unsafe disc path", buf.getvalue())
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["d", "disc.iso", "runtime", "tmp"])
 
+    def test_check_only_refuses_another_game_and_writes_nothing(self):
+        rt = self._runtime_with_toolkit()
+        iso = self._xiso([("default.xbe", b"XBEH other game")])
+        before = sorted(p.name for p in self.root.iterdir())
+        rc, out = self.run_main("--check", "--game=" + str(iso), "--runtime", str(rt))
+        self.assertEqual(rc, prepare.EXIT_WRONG_INPUT)
+        self.assertRegex(out.strip().splitlines()[-1], r"^wrong-input game .*not the supported release")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
+
+    def test_check_only_accepts_the_supported_copy(self):
+        rt = self._runtime_with_toolkit()
+        xbe = b"XBEH pretend supported"
+        iso = self._xiso([("default.xbe", xbe)])
+        before = sorted(p.name for p in self.root.iterdir())
+        with mock.patch.object(prepare, "SUPPORTED_XBE_SHA256", prepare.hashlib.sha256(xbe).hexdigest()):
+            rc, out = self.run_main("--check", "--game=" + str(iso), "--runtime", str(rt))
+        self.assertEqual(rc, prepare.EXIT_OK)
+        self.assertEqual(out.strip().splitlines()[-1], "ok " + prepare.RELEASE_NAME)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
+
+    def test_check_only_needs_no_data_folder_but_a_full_run_does(self):
+        rc, out = self.run_main("--game=" + str(self.root / "x.iso"), "--runtime", str(self.root))
+        self.assertEqual(rc, prepare.EXIT_FAILED)
+        self.assertIn("--data", out)
+
     def test_manifest_done_file_is_the_marker_written_last(self):
         m = json.loads((Path(__file__).resolve().parents[2] / "recomplauncher.json").read_text(encoding="utf-8"))
         self.assertEqual(m["prepare"]["done"], ["{data}/build/" + prepare.MARKER])

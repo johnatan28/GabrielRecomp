@@ -133,11 +133,12 @@ endif()
 # Holds no game code: it runs the setup step (runtime\prepare\prepare.py) and
 # then the game the step built on the player's PC. See src/stub/vh_stub.c.
 # Started on its own it shows the options window (src/stub/vh_options_window.c)
-# and keeps them in <data>\settings.ini (src/stub/vh_settings.c).
+# and keeps them in <data>\settings.ini (src/stub/vh_settings.c); when the game
+# is not built yet the same window asks for the disc and runs the setup step.
 add_executable(GabrielRecompStub WIN32 src/stub/vh_stub.c src/stub/vh_settings.c
-               src/stub/vh_options_window.c src/vh_launch.c src/stub/vh_stub.rc)
+               src/stub/vh_options_window.c src/stub/vh_proc.c src/vh_launch.c src/stub/vh_stub.rc)
 target_include_directories(GabrielRecompStub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(GabrielRecompStub PRIVATE shell32 user32 gdi32)
+target_link_libraries(GabrielRecompStub PRIVATE shell32 user32 gdi32 comctl32 comdlg32 ole32)
 if(MINGW)
     target_link_options(GabrielRecompStub PRIVATE -municode)
 elseif(MSVC)

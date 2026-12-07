@@ -1,0 +1,54 @@
+Van Helsing - native PC version (GabrielRecomp), unofficial, work in progress
+============================================================================
+
+A native Windows version of Van Helsing (original Xbox, 2004), made by static recompilation.
+It contains no game code and no game files. You need your own copy of the original Xbox game:
+Van Helsing, worldwide release VU-041.
+
+Two ways to install
+-------------------
+A. On your own (no other program needed)
+   1. Extract this folder anywhere you can write to (not Program Files). No admin rights.
+   2. Start GabrielRecomp.exe. Its window opens.
+   3. Choose (Disc image... / Folder..., or drop it on the window) your game, either
+        - a disc image made from your original disc (.iso: a full disc dump or an xiso), or
+        - the folder with the disc files (default.xbe with the data and media folders beside it).
+      Your image or folder is only read, never changed.
+   4. Press Install. Your copy is checked first; a different release is refused with the reason.
+      Then the game files are copied into recompdata\game and the game code is built for your PC
+      from your copy (about 5 minutes, once). Nothing is downloaded.
+   5. Choose the options and press Play. Next time GabrielRecomp.exe goes straight to the options.
+
+B. With RecompLauncher
+   Add this game and run its Easy Setup with your disc image or folder; its Play button then starts
+   the game with the options saved in recompdata\settings.ini. To see the options window from
+   RecompLauncher, add --options to the game's launch options.
+
+Options (all off = the original game)
+-------------------------------------
+Resolution    Original 640 x 480, or 2x / 3x / 4x of it.
+Wide screens  Black bars (the original 4:3 picture), blurred sides, zoom to fill (crops top and
+              bottom) or stretch.
+VSync         Waits for the monitor (no tearing).
+Fullscreen    Starts in fullscreen; F11 or Alt+Enter switches in game.
+"Defaults" puts everything back to the original.
+
+Where things go
+---------------
+Everything stays in the recompdata folder beside GabrielRecomp.exe (with RecompLauncher: the folder
+it chooses): game (your game files), build (the built game), saves, logs, settings.ini.
+To uninstall, delete this folder.
+
+Known problems in this version
+------------------------------
+- Some cutscenes stutter (the first one with Hyde and some in-game ones).
+- The 3D weapon preview in the inventory is very dark.
+Logs for a bug report: recompdata\logs (last-run.log, prepare.log).
+
+Needs
+-----
+Windows 10 or 11, 64-bit; a Direct3D 11 graphics card; about 3 GB free for the game copy and the build.
+
+If Windows or your antivirus warns about GabrielRecomp.exe, see ANTIVIRUS.txt.
+
+Van Helsing is a trademark of its owners. This project is not affiliated with them.
