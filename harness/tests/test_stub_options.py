@@ -188,9 +188,17 @@ class StubOptions(unittest.TestCase):
         self.assertIn(b"not been built", r.stdout)
 
     # --- Started on its own: the options window ---------------------------------------------
+    @staticmethod
+    def end(p):
+        """A failed test must not leave a hidden window behind (e.g. one asking "Stop and quit?")."""
+        if p.poll() is None:
+            p.kill()
+            p.wait(30)
+
     def start_window(self, *args, **env):
         p = subprocess.Popen([str(self.stub), *args], env=self.env(RECOMPLAUNCHER_DATA=str(self.data), **env),
                              startupinfo=hidden())
+        self.addCleanup(self.end, p)
         w = find_window(p.pid)
         if not w:
             p.kill()
@@ -259,6 +267,7 @@ class StubOptions(unittest.TestCase):
     def start_release_window(self):
         p = subprocess.Popen([str(self.rel / "GabrielRecomp.exe")], env=self.env(RECOMPLAUNCHER_DATA=str(self.data)),
                              startupinfo=hidden())
+        self.addCleanup(self.end, p)
         w = find_window(p.pid)
         if not w:
             p.kill()
