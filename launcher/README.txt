@@ -41,6 +41,8 @@ To uninstall, delete this folder.
 
 Known problems in this version
 ------------------------------
+- No music yet (ambience and sound effects play); the sound is below the console's quality.
+- Some shadows flicker.
 - Some cutscenes stutter (the first one with Hyde and some in-game ones).
 - The 3D weapon preview in the inventory is very dark.
 Logs for a bug report: recompdata\logs (last-run.log, prepare.log).

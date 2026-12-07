@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **First test release: [v0.1.0](https://github.com/johnatan28/GabrielRecomp/releases/latest).** It plays, but it is a work in progress: some cutscenes stutter and the 3D weapon preview in the inventory is very dark. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **First test release: [v0.1.0](https://github.com/johnatan28/GabrielRecomp/releases/latest).** It plays, but it is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and the 3D weapon preview in the inventory is very dark. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
@@ -80,10 +80,10 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
 | ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; gameplay ~58 fps (60 Hz vsync) at 1× and 2× (CPU rasteriser: ~4) | ✅ Done |
-| 🐺 | **6b** | Audio (DirectSound/DSP), controller mapping, saves | 🟡 In progress |
+| 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music ⬜), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
-| 🏰 | **7** | Playable start-to-finish + extras: widescreen, high FPS, resolution scaling | ⬜ Pending |
-| 📦 | **8** | Release pipeline: build-on-player-PC setup step, RecompLauncher listing | ⬜ Pending |
+| 🏰 | **7** | Playable start-to-finish + extras: widescreen ✅, resolution scaling ✅, high FPS ⬜ (options; the original is the default) | 🟡 In progress |
+| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, first release v0.1.0 ✅, RecompLauncher listing | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
 
@@ -97,11 +97,11 @@ Every monster Gabriel faces is a piece of the Xbox that has to be slain — reim
 |:-:|---|---|---|:-:|
 | 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | XDK D3D lifted as-is; NV2A pushbuffer executed by the toolkit, drawn by our **D3D11 renderer** (register combiners in a pixel shader) | 🟡 gameplay renders with combiners + fog |
 | 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | 🟡 159/159 bridged |
-| 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | ⬜ |
-| 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | ⬜ |
+| 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | 🟡 ambience + effects; no music yet |
+| 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | 🟡 lifted; runs in gameplay |
 | 🦇 | **The Brides** (Aleera, Marishka, Verona) | XMV movies (`XMV` section, 14 `.xmv` files) | Decode Xbox Media Video onto a texture | ✅ intro plays |
-| 🔧 | **Igor** | XAPI: controllers, saves, `XPP` peripheral code | Pads through XInput/SDL, saves under one data folder | 🟡 USB pad model wired |
-| ⛏️ | **The Dwergi** | MSVC CRT / LIBCMT | Mostly lifted as-is; a few hand overrides | ⬜ |
+| 🔧 | **Igor** | XAPI: controllers, saves, `XPP` peripheral code | Pads through XInput/SDL, saves under one data folder | 🟡 USB pad model wired; saves in one data folder |
+| ⛏️ | **The Dwergi** | MSVC CRT / LIBCMT | Mostly lifted as-is; a few hand overrides | 🟡 lifted; runs in gameplay |
 
 ---
 
@@ -114,7 +114,7 @@ flowchart TB
     C --> D[disasm<br/>functions · CFG · jump tables]
     D --> E[func_id + abi_analysis<br/>CRT · XDK · game · calling conventions]
     E --> F[recomp<br/>x86 → C]
-    F --> G[MSVC]
+    F --> G[MSVC / clang]
     H[xboxrecomp runtime<br/>kernel · D3D8→D3D11 · DSound · XInput] --> G
     I[GabrielRecomp overrides<br/>game hooks & fixes] --> G
     G --> J[🗡️ GabrielRecomp.exe]
@@ -135,8 +135,12 @@ GabrielRecomp/
 ├── 📁 .github/           issue forms, PR template
 ├── 🖼️ assets/            project artwork (original, no game assets)
 ├── 📜 context/           project context, roadmap, RE notes, launcher readiness
+├── 🧩 src/               runtime glue, overrides, the GabrielRecomp.exe launcher (src/stub)
+├── 🚀 launcher/          setup step (prepare.py), release packaging, player README
+├── 🧪 harness/           tests, bug records, run/evidence tooling
+├── 📜 scripts/           dev helpers (run-dev.bat, profiler)
 ├── 💿 game/              your dump goes here (git-ignored)
-├── 🧰 tools/             toolkit checkouts (git-ignored)
+├── 🧰 tools/             toolkit checkouts (git-ignored); tools/patches/ = our toolkit patch
 ├── 🤖 AGENTS.md          rules for AI coding agents & contributors
 ├── 🚀 recomplauncher.json
 ├── 🤝 CONTRIBUTING.md · CODE_OF_CONDUCT.md · SECURITY.md
@@ -147,7 +151,7 @@ GabrielRecomp/
 
 ## ⚒️ Forging the weapon (build)
 
-> For developers. Players: wait for a release.
+> For developers. Players: get the [latest release](https://github.com/johnatan28/GabrielRecomp/releases/latest) instead.
 
 <details>
 <summary><b>Prerequisites</b></summary>
