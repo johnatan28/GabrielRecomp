@@ -40,8 +40,9 @@
     ],
     "label": "Building the game on your PC from your own disc",
     "done": [
-      "{data}/game/default.xbe"
-    ]
+      "{data}/build/prepared.json"
+    ],
+    "keeps_copy": true
   },
   "start": {
     "program": [

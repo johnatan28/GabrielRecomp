@@ -8,6 +8,9 @@ game/*
 # Toolkits clonados / código gerado / builds
 tools/XboxXBERecomp/
 tools/xboxrecomp/
+tools/llvm-mingw-*/
+tools/release-deps/
+dist/
 generated/
 build*/
 out/

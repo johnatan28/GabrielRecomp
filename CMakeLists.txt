@@ -33,6 +33,30 @@ add_compile_definitions(
 set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/xboxrecomp" CACHE PATH
     "Path to the xboxrecomp toolkit root directory")
 
+# Clang targeting MinGW: the build the RecompLauncher prepare step runs on the
+# player's PC (generated code cannot be shipped, so it is compiled there).
+#   -fms-extensions   __declspec(thread) is ignored without it, and the toolkit
+#                     keys some thread-locals on _WIN32 (nv2a_pb_exec.c NV_TLS):
+#                     they would silently become process-wide variables. It also
+#                     makes recomp_manual.c's `extern __declspec(thread) g_esp`
+#                     and main.c's #pragma const_seg TLS callback work.
+#   -fwrapv / -fno-strict-aliasing   the generated code models x86 registers and
+#                     guest memory with plain integer arithmetic and pointer
+#                     casts; MSVC never exploits either kind of UB, so neither
+#                     may this build.
+if(MINGW AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    add_compile_options(-fms-extensions -fwrapv -fno-strict-aliasing
+                        -Werror=implicit-function-declaration)
+    # -fms-extensions also honours #pragma comment(lib, ...). The toolkit asks
+    # for "xaudio2.lib", which MinGW ships only as libxaudio2_8.a (the DLL the
+    # toolkit links explicitly anyway); give the linker that name for it.
+    find_library(VH_MINGW_XAUDIO2_8 xaudio2_8 REQUIRED)
+    set(VH_MINGW_LIBALIAS "${CMAKE_BINARY_DIR}/mingw-libalias")
+    file(MAKE_DIRECTORY "${VH_MINGW_LIBALIAS}")
+    file(COPY_FILE "${VH_MINGW_XAUDIO2_8}" "${VH_MINGW_LIBALIAS}/libxaudio2.a" ONLY_IF_DIFFERENT)
+    link_directories("${VH_MINGW_LIBALIAS}")
+endif()
+
 # Add xboxrecomp as a subdirectory -- this builds all 6 runtime libraries
 # and provides the 'xboxrecomp' umbrella target to link against.
 add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
@@ -51,6 +75,7 @@ file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
 # Core game sources
 set(GAME_SOURCES
     src/main.c
+    src/vh_launch.c
     src/recomp_manual.c
     src/gpu/d3d11_backend.c
     # Add game-specific sources here, e.g.:
@@ -101,6 +126,23 @@ if(MSVC)
     )
     # The generated code files can be very large. Increase object file section limit.
     target_compile_options(${PROJECT_NAME} PRIVATE /bigobj)
+endif()
+
+# ── Release stub (GabrielRecomp.exe in a RecompLauncher release) ─
+#
+# Holds no game code: it runs the setup step (runtime\prepare\prepare.py) and
+# then the game the step built on the player's PC. See src/stub/vh_stub.c.
+# Started on its own it shows the options window (src/stub/vh_options_window.c)
+# and keeps them in <data>\settings.ini (src/stub/vh_settings.c).
+add_executable(GabrielRecompStub WIN32 src/stub/vh_stub.c src/stub/vh_settings.c
+               src/stub/vh_options_window.c src/vh_launch.c src/stub/vh_stub.rc)
+target_include_directories(GabrielRecompStub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(GabrielRecompStub PRIVATE shell32 user32 gdi32)
+if(MINGW)
+    target_link_options(GabrielRecompStub PRIVATE -municode)
+elseif(MSVC)
+    # vh_stub.rc carries the manifest; the linker's own would be a duplicate.
+    target_link_options(GabrielRecompStub PRIVATE /MANIFEST:NO)
 endif()
 
 # ── Profiling symbols (optional) ────────────────────────────────
