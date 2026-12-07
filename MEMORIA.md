@@ -28,7 +28,13 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
   `VH_VSYNC`/`RECOMP_FULLSCREEN`. Variáveis já definidas pelo jogador vencem; padrão não define nada
   (= original); Big Picture liga tela cheia. Data sem `--data`: `RECOMPLAUNCHER_DATA`, senão
   `<exe>\recompdata` (o `{data}` do RL). Testes: `test_settings` + `test_stub_options` (9, janela oculta,
-  3/3 mutantes). Captura sem mostrar na tela: desktop Win32 separado + PrintWindow.
+  3/3 mutantes). Captura sem mostrar na tela: desktop Win32 separado + PrintWindow (flag 0, ~1,5 s).
+- Instalação pela própria janela (minilauncher, padrão MechAssault): sem build, a janela pede o disco
+  (Disc image... / Folder... / arrastar), Install roda o mesmo `prepare.py` (pipe, thread, barra de
+  progresso), `wrong-input` mostra o motivo, falha aponta `logs\prepare.log`, Play liga ao terminar; fechar
+  no meio pergunta antes (job mata o build). `src/stub/vh_proc.c` (aspas, comando, job). `prepare.py --check`.
+  E2E real 06/12: zip limpo + ISO do usuário (`Downloads\Van Helsing\vh_xbx_03152004_741.iso`) pela janela
+  oculta → Ready em 322 s. README.txt/ANTIVIRUS.txt no zip.
 - `launcher/prepare.py`: confere sha256 do default.xbe (VU-041), copia/extrai o disco para `{data}\game`
   (nomes inseguros pulados), roda o pipeline, confere `gen_hashes.json`, compila com o clang empacotado e
   linka com o runtime pré-compilado. `prepared.json` (build_id) é apagado antes e escrito por último;
@@ -38,18 +44,18 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
   valida no schema oficial. Deps fora do git em `tools/release-deps/` (python embed 3.14.7, capstone 5.0.7).
 - E2E com env limpo (sem PATH de dev): prepare em 284 s; rerun "Already built" em 0,4 s; jogo construído
   roda 40 s e chega aos XMV da intro, com dados só em `{data}`.
-- Testes: `launcher/tests` 12 OK; harness 125 OK; mutation 32/32.
+- Testes: `launcher/tests` 15 OK; harness 141 OK; mutation 32/32; janela 4/4 mutantes mortos.
 
 ## Pendente
-1. Testar o prepare com a .iso real (testados: pasta extraída e XISO sintética).
-2. Confirmação visual humana do jogo construído pelo prepare (o E2E rodou com janela oculta).
-3. Release/tag/push: só com OK do usuário. Repo do manifesto: `johnatan28/GabrielRecomp`.
+1. Publicar o rascunho da release v0.1.0 (draft + prerelease em johnatan28/GabrielRecomp, zip sha256
+   f2d409d2…; a tag só nasce ao publicar) depois que o usuário aprovar a janela.
+2. Confirmação visual humana da instalação pela janela e do jogo construído (E2E rodou oculto).
+3. Push feito em 06/12 (main 22e1244).
 4. Bugs abertos: VH-001, VH-006 (sem fix seguro), VH-008 (cutscenes: Hyde inicial e algumas in-game
    travam; HITCH 98–234 ms no lado CPU), VH-009, VH-010 (preview 3D da arma no inventário quase preto;
    print em logs/evidence/).
-5. Toolkit `tools/xboxrecomp` com 10 arquivos modificados fora do pin (0dca001 vs 37b61d5): versionar
-   (fork ou tools/patches/) antes do release.
-6. Confirmação visual humana da janela de opções.
+5. Toolkit: resolvido; `tools/patches/xboxrecomp-local.patch` sobre 37b61d5 = árvore local byte a byte
+   (inclui o commit local 0dca001, mixdown APU).
 
 ## Regras
 - Não editar AGENTS.md. Sem push/tag/release sem OK do usuário.
