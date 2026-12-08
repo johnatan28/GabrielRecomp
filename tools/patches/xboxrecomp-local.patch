@@ -276,6 +276,19 @@ index e725646..0e78779 100644
  
          g_xa2_next_buf = (idx + 1) % XA2_RING;
          g_xa2_frames_written++;
+diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
+index c2616e8..ba6fcc9 100644
+--- a/src/kernel/kernel.h
++++ b/src/kernel/kernel.h
+@@ -1009,6 +1009,8 @@ extern XBOX_KRNL_VERSION       xbox_KrnlVersion;
+ 
+ /* Override the reported kernel version (ordinal 324). */
+ void xbox_kernel_set_version(USHORT major, USHORT minor, USHORT build, USHORT qfe);
++/* Set before starting guest threads. The default is Xbox English (1). */
++void xbox_kernel_set_language(ULONG language);
+ extern UCHAR                   xbox_EEPROMKey[16];
+ extern UCHAR                   xbox_HDKey[16];
+ extern UCHAR                   xbox_SignatureKey[16];
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
 index b6e73e0..54145d4 100644
 --- a/src/kernel/kernel_bridge.c
@@ -447,6 +460,53 @@ index b6e73e0..54145d4 100644
          if (poff)
              fprintf(stderr, "  [READ] from=0x%08X ev=%08X apc=%08X @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                      g_xbox_kernel_caller, STACK_ARG(1), STACK_ARG(2),
+diff --git a/src/kernel/kernel_xbox.c b/src/kernel/kernel_xbox.c
+index 41d8c21..e1c3be7 100644
+--- a/src/kernel/kernel_xbox.c
++++ b/src/kernel/kernel_xbox.c
+@@ -135,7 +135,7 @@ NTSTATUS __stdcall xbox_XeUnloadSection(PXBE_SECTION_HEADER Section)
+  * SMBus. For recompilation, we return sensible defaults:
+  *   - Region: North America
+  *   - Video: NTSC, widescreen+HDTV enabled
+- *   - Language: English
++ *   - Language: English unless the host configures it
+  *   - Audio: Stereo, Dolby Digital
+  *   - DVD Region: Region 1 (North America)
+  *   - Time zone: the host's
+@@ -153,6 +153,13 @@ NTSTATUS __stdcall xbox_XeUnloadSection(PXBE_SECTION_HEADER Section)
+  * current offset with no daylight dates, which is right until the next
+  * change of clocks during a run. */
+ typedef struct { uint8_t month, day, dow, hour; } XboxTzDate;
++static ULONG s_language = 1;
++
++void xbox_kernel_set_language(ULONG language)
++{
++    s_language = language;
++}
++
+ static struct {
+     int32_t bias, std_bias, dlt_bias;
+     XboxTzDate std_date, dlt_date;
+@@ -225,9 +232,8 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
+ 
+     switch (ValueIndex) {
+     case XC_LANGUAGE:
+-        /* English = 1 */
+         if (ValueLength >= sizeof(ULONG)) {
+-            *(PULONG)Value = 1;
++            *(PULONG)Value = s_language;
+             if (Type) *Type = 4; /* REG_DWORD */
+             if (ResultLength) *ResultLength = sizeof(ULONG);
+         }
+@@ -326,7 +332,7 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
+         memcpy(blk + 0x1C, &s_tz.dlt_date, 4);
+         memcpy(blk + 0x28, &s_tz.std_bias, 4);
+         memcpy(blk + 0x2C, &s_tz.dlt_bias, 4);
+-        { ULONG v = 1; memcpy(blk + 0x30, &v, 4); }                       /* English */
++        memcpy(blk + 0x30, &s_language, sizeof s_language);
+         { ULONG v = video_flags(); memcpy(blk + 0x34, &v, 4); }
+         /* 0x58 is MiscFlags (0); DvdRegion is the last field, at 0x5C. */
+         { ULONG v = 1; memcpy(blk + 0x5C, &v, 4); }                       /* DVD region 1 */
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
 index 87788ed..5babb9a 100644
 --- a/src/kernel/nv2a_backend.h

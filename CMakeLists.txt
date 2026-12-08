@@ -144,9 +144,11 @@ endif()
 # and keeps them in <data>\settings.ini (src/stub/vh_settings.c); when the game
 # is not built yet the same window asks for the disc and runs the setup step.
 add_executable(GabrielRecompStub WIN32 src/stub/vh_stub.c src/stub/vh_settings.c
-               src/stub/vh_options_window.c src/stub/vh_proc.c src/vh_launch.c src/stub/vh_stub.rc)
+               src/stub/vh_options_window.c src/stub/vh_menu_audio.c src/stub/vh_proc.c src/vh_launch.c src/stub/vh_stub.rc)
 target_include_directories(GabrielRecompStub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(GabrielRecompStub PRIVATE shell32 user32 gdi32 comctl32 comdlg32 ole32)
+set_property(SOURCE src/stub/vh_stub.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stub/assets/gabriel.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/stub/assets/fireplace.pcm;${CMAKE_CURRENT_SOURCE_DIR}/src/stub/assets/lodge.bmp")
+target_link_libraries(GabrielRecompStub PRIVATE shell32 user32 gdi32 comctl32 comdlg32 ole32 winmm uxtheme)
 if(MINGW)
     target_link_options(GabrielRecompStub PRIVATE -municode)
 elseif(MSVC)

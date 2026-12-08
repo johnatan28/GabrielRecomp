@@ -134,7 +134,7 @@ def stage(version: str, build: Path, out_dir: Path, *, toolkit: Path = TOOLKIT,
     shutil.copy2(build / "GabrielRecompStub.exe", dst / "GabrielRecomp.exe")
     shutil.copy2(ROOT / "recomplauncher.json", dst / "recomplauncher.json")
     shutil.copy2(ROOT / "LICENSE", dst / "LICENSE.txt") if (ROOT / "LICENSE").exists() else None
-    for doc in ("README.txt", "ANTIVIRUS.txt"):          # what a player reads first
+    for doc in ("README.txt", "ANTIVIRUS.txt", "ASSET-CREDITS.txt"):
         shutil.copy2(ROOT / "launcher" / doc, dst / doc)
 
     (rt / "prepare").mkdir()

@@ -748,6 +748,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     vh_launch_defaults(args.has_game);
+#ifdef VH_PROFILE_EU_AU
+    /* Only this profile is known to have the localized Xbox voice banks. */
+    {
+        const char *language = getenv("VH_GAME_LANGUAGE");
+        if (language && strcmp(language, "es") == 0) {
+            xbox_kernel_set_language(5);       /* XC_LANGUAGE_SPANISH */
+            fprintf(stderr, "[LAUNCH] Xbox language: Spanish (Europe/Australia)\n");
+        }
+    }
+#endif
     fprintf(stderr, "[LAUNCH] %s%s\n", vh_isolation_marker, args.has_data ? " (launcher data folder)" : "");
     printf("=== GabrielRecomp - Van Helsing (Xbox) - Static Recompilation ===\n");
     printf("Loading XBE...\n");

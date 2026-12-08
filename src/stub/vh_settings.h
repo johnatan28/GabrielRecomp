@@ -1,4 +1,4 @@
-/* Video options of the release program (GabrielRecomp.exe), kept in
+/* Options of the release program (GabrielRecomp.exe), kept in
  * <data>\settings.ini so a person can read and edit them.
  *
  *   [video]
@@ -16,12 +16,16 @@
 #include <wchar.h>
 
 enum { VH_ASPECT_FIT, VH_ASPECT_BLUR, VH_ASPECT_ZOOM, VH_ASPECT_STRETCH, VH_ASPECT_COUNT };
+enum { VH_LANGUAGE_DEFAULT, VH_LANGUAGE_SPANISH, VH_LANGUAGE_COUNT };
 
 typedef struct {
     int scale;        /* 1..4: whole multiples of 640x480 */
     int aspect;       /* VH_ASPECT_* */
     int vsync;        /* 0/1 */
     int fullscreen;   /* 0/1: borderless fullscreen at start (F11 toggles in game) */
+    int language;     /* VH_LANGUAGE_* */
+    int ambience;     /* launcher ambience only, off by default */
+    int effects;      /* launcher UI cues only, off by default */
 } VhSettings;
 
 void vh_settings_defaults(VhSettings *s);
