@@ -82,6 +82,7 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
 - Commits locais, sem push: `a185d9a` (feat) e `975cfd2` (docs), sobre `e787a7f`, branch `feat/launcher-atmosphere`.
 - ZIP gerado de `build-launcher` com gen/deps/toolchain do repo principal, por caminho explícito (`launcher/package.py`).
 - Verificado offline: testzip OK; sem .xbe/.iso/código gerado; exe igual ao `GabrielRecompStub.exe` (`86c603…`); 57/57 hashes batem com os perfis 741 e Europa/Austrália; `prepare.py --check` aceita a imagem Europa/Austrália (Redump #19506, `315e87f5…`).
+- ZIP final (build do commit `83f783f`): `dist/GabrielRecomp-v0.1.2-windows-x64.zip`, 95787146 bytes, SHA-256 `6f2b022b…`, build_id `0.1.2-2df7e74cbbed6c76`.
 - Não feito: push, tag, DRAFT, release, comentário na issue #3. O DRAFT exige o commit no GitHub, então depende de push da branch e de OK.
 - Não executado: o jogo (SAFETY STOP do harness).
 
