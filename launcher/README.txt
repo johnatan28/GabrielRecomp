@@ -52,7 +52,7 @@ Known problems in this version
 ------------------------------
 - No music yet. Ambience and sound effects play, but the sound is below the console's quality.
 - Some shadows flicker.
-- Some cutscenes stutter. A Hyde cutscene can glitch or occasionally freeze.
+- Some cutscenes stutter. Some can glitch or freeze, including a Hyde cutscene.
 - A possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight that can cause stutter and FPS drops, and a buggy line along the frame edges were found in testing. Fixes for them are in this version, but they have not been confirmed in play. Please send logs if they happen.
 - Some items after the boss, including the 3D weapon preview in the inventory, are very dark.
 - The Spanish option (Europe/Australia disc only) is experimental. Report any text or voice that is still English or wrong.

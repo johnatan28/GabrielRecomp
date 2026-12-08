@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter and a Hyde cutscene can glitch or occasionally freeze, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight and a buggy line along the frame edges are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and some can glitch or freeze, including a Hyde cutscene, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight and a buggy line along the frame edges are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
