@@ -42,6 +42,7 @@
       "GabrielRecomp.exe"
     ],
     "args": [
+      "--options",
       "--game={data}/game",
       "--data",
       "{data}"

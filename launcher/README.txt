@@ -22,9 +22,9 @@ A. On your own (no other program needed)
    5. Choose your options and press Play Van Helsing, or use Save options without starting the game.
 
 B. With RecompLauncher
-   Add this game and run its Easy Setup with your disc image or folder; its Play button then starts
-   the game with the options saved in recompdata\settings.ini. To see the options window from
-   RecompLauncher, add --options to the game's launch options.
+   Add this game and run its Easy Setup with your disc image or folder. Its Play button opens the
+   options window (video, game language, audio); press Play Van Helsing there to start the game.
+   Options are saved in recompdata\settings.ini.
 
 Options (defaults keep the original game behavior)
 -------------------------------------

@@ -56,9 +56,15 @@ int wmain(int argc, wchar_t **argv)
     { wchar_t lng[400]; const wchar_t *v[] = { L"x.exe", L"--game=C:\\g", lng };
       wcscpy(lng, L"--data=C:\\"); while (wcslen(lng) < 230) wcscat(lng, L"a");
       CHECK(parse(3, v, &a) != 0); }
-    /* --prepare is recognised (the caller refuses it until the on-PC build exists). */
+    /* --prepare is recognised; the setup step runs for it. */
     { const wchar_t *v[] = { L"x.exe", L"--prepare", L"--game=C:\\iso.iso", L"--data", L"C:\\D" };
       CHECK(parse(5, v, &a) == 0); CHECK(a.prepare); }
+    /* RecompLauncher leaves --game out with keeps_copy once the player's copy is gone: the
+     * setup step then runs from <data>\game. --data alone and --prepare alone stay refused. */
+    { const wchar_t *v[] = { L"x.exe", L"--prepare", L"--data", L"C:\\D" };
+      CHECK(parse(4, v, &a) == 0); CHECK(a.prepare && a.has_data && !a.has_game); }
+    { const wchar_t *v[] = { L"x.exe", L"--data", L"C:\\D" };             CHECK(parse(3, v, &a) != 0); }
+    { const wchar_t *v[] = { L"x.exe", L"--prepare" };                    CHECK(parse(2, v, &a) != 0); }
 
     /* Partition root from the environment: unset is fine, anything set must be absolute. */
     _putenv_s("RECOMP_PARTITION_ROOT", "");   /* removes it */
