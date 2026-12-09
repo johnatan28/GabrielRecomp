@@ -121,7 +121,10 @@ int vh_parse_args(int argc, wchar_t **argv, VhArgs *out, char *err, size_t errn)
      * the shared defaults, which launcher mode exists to avoid. */
     if ((out->has_game || out->prepare) && !out->has_data)
         return fail(err, errn, "--game/--prepare need --data", NULL);
-    if (out->has_data && !out->has_game)
+    /* The setup step may leave --game out: with keeps_copy, RecompLauncher leaves it out
+     * once the player's copy is gone, and the step then builds from <data>\game. Play
+     * always names its game, so --data alone is still refused. */
+    if (out->has_data && !out->has_game && !out->prepare)
         return fail(err, errn, "--data needs --game", NULL);
     return 0;
 }

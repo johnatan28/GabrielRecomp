@@ -2,9 +2,10 @@
  * runs. It holds no game code -- that is built on the player's PC by the setup
  * step -- so it only hands over:
  *
- *   GabrielRecomp.exe --prepare --game=<disc> --data <data>
+ *   GabrielRecomp.exe --prepare [--game=<disc>] --data <data>
  *       runs runtime\python\python.exe runtime\prepare\prepare.py, no window,
- *       its output passed straight through, its exit code returned.
+ *       its output passed straight through, its exit code returned. Without
+ *       --game the copy the last build kept, <data>\game, is the source.
  *   GabrielRecomp.exe --game=<folder> --data <data>
  *       (RecompLauncher's Play) runs <data>\build\GabrielRecomp-game.exe with
  *       the game and video options of <data>\settings.ini, no window of its own.
@@ -148,7 +149,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
     *slash = 0;
 
     if (a.prepare) {
-        if (vh_prepare_cmd(app, cmd, VH_CMD_MAX, dir, a.game, a.data)) {
+        if (a.has_game)
+            wcscpy_s(game, MAX_PATH * 2, a.game);
+        else
+            _snwprintf_s(game, MAX_PATH * 2, _TRUNCATE, L"%s\\game", a.data);
+        if (vh_prepare_cmd(app, cmd, VH_CMD_MAX, dir, game, a.data)) {
             say("Command line too long.");
             return 1;
         }

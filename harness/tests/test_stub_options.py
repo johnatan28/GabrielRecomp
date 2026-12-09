@@ -590,6 +590,15 @@ class StubOptions(unittest.TestCase):
             user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
             self.assertEqual(p.wait(60), 0)
 
+    def test_setup_step_without_a_disc_builds_from_the_kept_copy(self):
+        # keeps_copy: RecompLauncher leaves --game out once the player's copy is gone.
+        # The step must then run from <data>\game, not stop with "--data needs --game".
+        r = subprocess.run([str(self.rel / "GabrielRecomp.exe"), "--prepare", "--data", str(self.data)],
+                           capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        args = (self.data / "prepare_args.txt").read_text(encoding="utf-8-sig")
+        self.assertIn(f'"--game={self.data / "game"}" "--data" "{self.data}"', args)
+
 
 if __name__ == "__main__":
     unittest.main()

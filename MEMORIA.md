@@ -99,6 +99,12 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
 5. Toolkit: resolvido; `tools/patches/xboxrecomp-local.patch` sobre 37b61d5 = árvore local byte a byte
    (inclui o commit local 0dca001, mixdown APU).
 
+## Falha de atualização 0.1.2 no RecompLauncher (2026-12-08)
+- Sintoma: a etapa de setup parava com `--data needs --game` (código 2). Com `keeps_copy` e a cópia do jogador apagada, o RecompLauncher não pede a cópia e omite todo argumento com `{input:game}` (docs: `SETUP-INPUTS.md`, `DEVELOPERS.md`). `vh_parse_args` recusava `--data` sem `--game`, também com `--prepare`. O trecho existe desde a 0.1.1 (cf31607; manifesto com keeps_copy em 8ffc9c6).
+- Correção (branch `fix/prepare-keeps-copy`, a partir de `origin/feat/launcher-atmosphere`): `--prepare --data <pasta>` é aceito e a etapa usa `<data>\game` como origem. `prepare.py` trata essa pasta como cópia no lugar: `same_path` (realpath), confere o SHA e não copia nem apaga essa cópia. `--data` sozinho e `--prepare` sozinho continuam recusados.
+- Testes: RED no binário real (código 2, `--data needs --game`); no parser, `launch_args_test:65` falhou antes da correção. GREEN: `launch_args_test`; `test_stub_options` (29, com o caso keeps_copy); harness completo 155 (1 pulado); `launcher/tests` 22 (6 pulados: precisam de `tools/xboxrecomp`, ausente neste worktree). `--check` somente leitura na cópia guardada do PC do mantenedor: default.xbe USA, SHA-256 13b112eb, aceito.
+- Não verificado: build real no PC do mantenedor. Sem tag, ZIP ou release; `main` e `feat` não foram alterados.
+
 ## Regras
 - Não editar AGENTS.md. Sem push/tag/release sem OK do usuário.
 - Não commitar game/ generated/ tools/ build*/ dist/.
