@@ -65,7 +65,7 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
   (Disc image... / Folder... / arrastar), Install roda o mesmo `prepare.py` (pipe, thread, barra de
   progresso), `wrong-input` mostra o motivo, falha aponta `logs\prepare.log`, Play liga ao terminar; fechar
   no meio pergunta antes (job mata o build). `src/stub/vh_proc.c` (aspas, comando, job). `prepare.py --check`.
-  E2E real 06/12: zip limpo + ISO do usuário (`Downloads\Van Helsing\vh_xbx_03152004_741.iso`) pela janela
+  E2E real 06/12: zip limpo + ISO do usuário (arquivo local omitido) pela janela
   oculta → Ready em 322 s. README.txt/ANTIVIRUS.txt no zip.
 - `launcher/prepare.py`: confere sha256 do default.xbe (VU-041), copia/extrai o disco para `{data}\game`
   (nomes inseguros pulados), roda o pipeline, confere `gen_hashes.json`, compila com o clang empacotado e
