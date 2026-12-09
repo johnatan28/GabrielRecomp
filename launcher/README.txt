@@ -5,7 +5,7 @@ A native Windows version of Van Helsing (original Xbox, 2004), made by static re
 It contains no game code and no game files. You need your own copy of Van Helsing for the
 original Xbox. The installer checks the exact SHA-256 of default.xbe from the known USA,
 Europe/Australia or original 741 build. The disc serial alone does not confirm compatibility.
-The maintainer confirmed that both tested retail copies launch on Windows. This is not a full playthrough.
+A full playthrough is not verified for any copy.
 
 Two ways to install
 -------------------
@@ -18,7 +18,7 @@ A. On your own (no other program needed)
       Your image or folder is only read, never changed.
    4. Press Install. Your copy is checked first; a different release is refused with the reason.
       Then the game files are copied into recompdata\game and the game code is built for your PC
-      from your copy (about 5 minutes, once). Nothing is downloaded.
+      from your copy (a one-time step that can take a while). Nothing is downloaded.
    5. Choose your options and press Play Van Helsing, or use Save options without starting the game.
 
 B. With RecompLauncher
@@ -53,7 +53,7 @@ Known problems in this version
 - No music yet. Ambience and sound effects play, but the sound is below the console's quality.
 - Some shadows flicker.
 - Some cutscenes stutter. Some can glitch or freeze, including a Hyde cutscene.
-- A possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight that can cause stutter and FPS drops, and a buggy line along the frame edges were found in testing. Fixes for them are in this version, but they have not been confirmed in play. Please send logs if they happen.
+- A possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight that can cause stutter and FPS drops, a buggy line along the frame edges, solid black ground shadows at 2x internal scale (a workaround keeps small render targets, such as the 126x126 shadow map, at 1x), and the menu-audio pause in the pickers and during installation were found in testing. Fixes for them are in this version, but they have not been confirmed in play. Please send logs if they happen.
 - Some items after the boss, including the 3D weapon preview in the inventory, are very dark.
 - The Spanish option (Europe/Australia disc only) is experimental. Report any text or voice that is still English or wrong.
 Logs for a bug report: recompdata\logs (last-run.log, prepare.log).
