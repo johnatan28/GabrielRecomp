@@ -9,7 +9,7 @@
 [![Method](https://img.shields.io/badge/Method-x86%20%E2%86%92%20C%20static%20recomp-7a1022?style=for-the-badge)](#-the-ritual-how-it-works)
 [![Toolkit](https://img.shields.io/badge/Toolkit-xboxrecomp-b8954f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sp00nznet/xboxrecomp)
 <br>
-[![Status](https://img.shields.io/badge/Status-Test%20release%20v0.1.0-a3485a?style=flat-square)](https://github.com/johnatan28/GabrielRecomp/releases/latest)
+[![Status](https://img.shields.io/badge/Status-Test%20releases-a3485a?style=flat-square)](https://github.com/johnatan28/GabrielRecomp/releases/latest)
 [![XDK](https://img.shields.io/badge/XDK-5788-3a0d12?style=flat-square)](#-the-quarry)
 [![Serial](https://img.shields.io/badge/Serial-VU--041-3a0d12?style=flat-square)](#-the-quarry)
 [![License](https://img.shields.io/badge/License-GPL--3.0-b8954f?style=flat-square)](./LICENSE)
@@ -17,7 +17,7 @@
 
 <br>
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/gabrielrecomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 <br>
 
@@ -52,20 +52,20 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **First test release: [v0.1.0](https://github.com/johnatan28/GabrielRecomp/releases/latest).** It plays, but it is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and the 3D weapon preview in the inventory is very dark. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and some can glitch or freeze, including a Hyde cutscene, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight and a buggy line along the frame edges are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
 | | |
 |---|---|
-| 🎯 **Game** | *Van Helsing* for the **original Xbox** — the worldwide release, serial **VU-041** (Title ID `56550029`) |
-| 💿 **Your copy** | A dump of **your own disc**: a full ISO (Redump), an XISO, or an extracted folder with `default.xbe` + `data/` + `media/` |
+| 🎯 **Game** | *Van Helsing* for the **original Xbox** (Title ID `56550029`). The serial alone does not confirm compatibility. |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. The release recognizes the exact USA, Europe/Australia, and original 741 executables. A full playthrough is not verified for any copy. |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
-| 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
+| 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com/game/gabrielrecomp): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
 
-**On its own:** download `GabrielRecomp-vX.Y.Z-windows-x64.zip` from [Releases](https://github.com/johnatan28/GabrielRecomp/releases/latest), extract it anywhere you can write to, start `GabrielRecomp.exe`, choose your disc image or folder and press **Install**. The game is built on your PC from your copy (about 5 minutes, once; nothing is downloaded), then **Play**. Everything stays in the `recompdata` folder beside the exe. The download contains no game code or game files.
+**On its own:** download `GabrielRecomp-vX.Y.Z-windows-x64.zip` from [Releases](https://github.com/johnatan28/GabrielRecomp/releases/latest), extract it anywhere you can write to, start `GabrielRecomp.exe`, choose your disc image or folder and press **Install**. The game is built on your PC from your copy (a one-time step that can take a while; nothing is downloaded), then **Play**. Everything stays in the `recompdata` folder beside the exe. The download contains no game code or game files.
 
-Options (all off = the original game): resolution 1x–4x of 640×480, wide screens (black bars, blurred sides, zoom or stretch), VSync and fullscreen (F11 / Alt+Enter in game).
+Options (all off = the original game): resolution 1x–4x of 640×480, wide screens (black bars, blurred sides, zoom or stretch), VSync and fullscreen (F11 / Alt+Enter in game). The fireplace ambience and menu sounds are optional and off by default. Game language: experimental Spanish for the Europe/Australia disc.
 
 ---
 
@@ -83,7 +83,7 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music ⬜), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen ✅, resolution scaling ✅, high FPS ⬜ (options; the original is the default) | 🟡 In progress |
-| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, first release v0.1.0 ✅, RecompLauncher listing | 🟡 In progress |
+| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1 and v0.1.2 ✅, RecompLauncher listing ✅ | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
 
@@ -214,13 +214,13 @@ build\Release\GabrielRecomp.exe
 | Field | Value |
 |---|---|
 | Title | Van Helsing |
-| Title ID / serial | `56550029` / **VU-041** (worldwide, region mask `0x7`) |
+| Title ID / serial | `56550029` / **VU-041** (the tested XBE has region mask `0x7`; this is not a disc edition name) |
 | Build | 2004-03-16, `c:\van\src\build\xbx\release\van.exe` |
 | XDK | **5788** (XAPILIB, D3D8, XBOXKRNL, LIBCMT, XMV, D3DX8, XGRAPHC, DSOUND) |
 | Base / entry | `0x00010000` / `0x000F9F6F` |
 | Code | `.text` 1.23 MB + statically linked XDK sections |
 | Media | XMV movies, Xbox shaders (`.psh`/`.vsh`), DSP image, `*.GRP.bin` archives |
-| Redump | [VU-041 — Van Helsing](http://redump.org/disc/19506) |
+| Retail disc references (compatibility unverified) | [Europe/Australia](http://redump.org/disc/19506/) · [USA](http://redump.org/disc/39029/) |
 
 </details>
 
