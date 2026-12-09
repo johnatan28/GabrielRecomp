@@ -11,15 +11,17 @@
 #define VH_OPTIONS_WINDOW_H
 
 #include <wchar.h>
+#include "vh_settings.h"
 
 typedef struct {
     const wchar_t *dir;   /* the release folder (holds runtime\) */
     const wchar_t *data;  /* the data folder (build, game copy, saves, settings) */
     const wchar_t *ini;   /* <data>\settings.ini */
-    int built;            /* <data>\build\GabrielRecomp-game.exe exists */
+    int built;            /* a finished build from this package is available */
+    int needs_update;     /* an older build can be rebuilt with the retained disc */
 } VhWindowArgs;
 
-/* Saves the settings when Play is pressed. 1 = play, 0 = quit. */
-int vh_options_window(const VhWindowArgs *args);
+/* Play supplies the settings selected for this session, even if disk save fails. */
+int vh_options_window(const VhWindowArgs *args, VhSettings *play_settings);
 
 #endif

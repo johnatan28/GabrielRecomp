@@ -28,6 +28,7 @@ src/recomp/*.h
 
 # Runtime output (framebuffer dumps, kernel logs)
 *.bmp
+!/src/stub/assets/lodge.bmp
 *.log
 
 __pycache__/

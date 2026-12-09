@@ -7,7 +7,7 @@
  *       its output passed straight through, its exit code returned.
  *   GabrielRecomp.exe --game=<folder> --data <data>
  *       (RecompLauncher's Play) runs <data>\build\GabrielRecomp-game.exe with
- *       the video options of <data>\settings.ini, no window of its own.
+ *       the game and video options of <data>\settings.ini, no window of its own.
  *   GabrielRecomp.exe            (double-click, or Easy Setup skipped)
  *   GabrielRecomp.exe --options [--game=... --data ...]
  *       shows the window first: when the game is not built yet it asks for the
@@ -28,6 +28,57 @@
 #include "vh_settings.h"
 
 #define STUB_GAME_EXE L"GabrielRecomp-game.exe"
+
+/* 1: installed for this package, 0: missing, -1: needs rebuild. */
+static int built_game(const wchar_t *app, const wchar_t *data, const wchar_t *dir) {
+    wchar_t marker[MAX_PATH * 2], version[MAX_PATH * 2];
+    char expected[128], metadata[1024], *id, *end;
+    FILE *fp;
+    size_t size;
+    DWORD exe_attrs = GetFileAttributesW(app);
+    DWORD marker_attrs;
+    if (exe_attrs == INVALID_FILE_ATTRIBUTES || (exe_attrs & FILE_ATTRIBUTE_DIRECTORY))
+        return 0;
+    if (_snwprintf_s(marker, MAX_PATH * 2, _TRUNCATE, L"%s\\build\\prepared.json", data) < 0)
+        return 0;
+    marker_attrs = GetFileAttributesW(marker);
+    if (marker_attrs == INVALID_FILE_ATTRIBUTES || (marker_attrs & FILE_ATTRIBUTE_DIRECTORY))
+        return 0;
+    if (_snwprintf_s(version, MAX_PATH * 2, _TRUNCATE, L"%s\\runtime\\build_id.txt", dir) < 0)
+        return -1;
+    if (GetFileAttributesW(version) == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        /* Keep the development stub runnable without a packaged SDK. */
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? 1 : -1;
+    }
+    fp = _wfopen(version, L"rb");
+    if (!fp) return -1;
+    size = fread(expected, 1, sizeof expected - 1, fp);
+    if (!feof(fp) || ferror(fp)) size = 0;
+    fclose(fp);
+    expected[size] = 0;
+    expected[strcspn(expected, "\r\n")] = 0;
+    if (!expected[0]) return -1;
+
+    fp = _wfopen(marker, L"rb");
+    if (!fp) return -1;
+    size = fread(metadata, 1, sizeof metadata - 1, fp);
+    if (!feof(fp) || ferror(fp)) size = 0;
+    fclose(fp);
+    metadata[size] = 0;
+    /* The locally generated marker places build_id first. Accept JSON whitespace. */
+    id = metadata + strspn(metadata, " \t\r\n");
+    if (*id++ != '{') return -1;
+    id += strspn(id, " \t\r\n");
+    if (strncmp(id, "\"build_id\"", sizeof "\"build_id\"" - 1) != 0) return -1;
+    id += sizeof "\"build_id\"" - 1;
+    id += strspn(id, " \t\r\n");
+    if (*id++ != ':') return -1;
+    id += strspn(id, " \t\r\n");
+    if (*id++ != '"' || !(end = strchr(id, '"'))) return -1;
+    *end = 0;
+    return strcmp(expected, id) == 0 ? 1 : -1;
+}
 
 static void say(const char *msg)
 {
@@ -123,22 +174,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR line, int show)
         _snwprintf_s(game, MAX_PATH * 2, _TRUNCATE, L"%s\\game", data);
     _snwprintf_s(ini, MAX_PATH * 2, _TRUNCATE, L"%s\\settings.ini", data);
     _snwprintf_s(app, MAX_PATH * 2, _TRUNCATE, L"%s\\build\\" STUB_GAME_EXE, data);
-    built = GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES;
+    built = built_game(app, data, dir);
 
     if (options || !a.has_game) {
         VhWindowArgs w;
         w.dir = dir;
         w.data = data;
         w.ini = ini;
-        w.built = built;
-        if (!vh_options_window(&w))
+        w.built = built > 0;
+        w.needs_update = built < 0;
+        if (!vh_options_window(&w, &s))
             return 0;
-    } else if (!built) {
-        say("The game has not been built on this PC yet. Run its setup in RecompLauncher.");
+    } else
+        vh_settings_load(ini, &s);
+    built = built_game(app, data, dir);
+    if (built <= 0) {
+        say(built < 0 ? "The installed game needs an update. Run setup again in RecompLauncher or open GabrielRecomp with --options."
+                      : "The game has not been built on this PC yet. Run its setup in RecompLauncher.");
         return 3;
     }
 
-    vh_settings_load(ini, &s);
     if (env_is(L"RECOMPLAUNCHER_MODE", L"bigpicture"))
         s.fullscreen = 1;                     /* the couch: start full screen */
     vh_settings_apply_env(&s);

@@ -1,0 +1,22 @@
+GabrielRecomp - Hunter's Lodge launcher assets
+=============================================
+
+Fireplace ambience: "fire_crackling.wav" by ceich93 (Freesound #263864).
+Source: https://freesound.org/people/ceich93/sounds/263864/
+Input: https://cdn.freesound.org/previews/263/263864_4457609-hq.mp3
+SHA-256: c9cec454ebee43c20fd185948e42ea8fbde9479af8661043635fe219e1217242
+License: Creative Commons CC0 1.0 Universal.
+Changes: selected an indoor fireplace excerpt, filtered and mixed to mono at
+24 kHz, adjusted the level, and crossfaded the loop seam (32-second loop).
+
+Backdrop leather: Leather 032 from ambientCG.com (Lennart Demes).
+Source: https://ambientcg.com/view?id=Leather032
+Input: https://ambientcg.com/get?file=Leather032_1K-JPG.zip
+SHA-256: ead949244cdd20e4634b9ab5ca5bcb54c496ee316c673d5cdc37ca896e27aad3
+License: Creative Commons CC0 1.0 Universal.
+Changes: cropped and graded the color texture and composited it with the
+original launcher frame. No material maps are loaded at runtime.
+
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+The launcher crest, frame and navigation cues were created for this project.
+None of these assets comes from the original game or another launcher.

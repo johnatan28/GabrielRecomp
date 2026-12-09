@@ -14,6 +14,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from test_launch_args import ROOT, find_vcvars
+from test_launcher_resources import check_backdrop, check_fireplace, check_icon, resources
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -36,11 +37,17 @@ def get_text(hwnd):
     return buf.value
 
 WM_COMMAND, CB_SETCURSEL, CB_GETCURSEL, BM_SETCHECK, BM_GETCHECK = 0x0111, 0x014E, 0x0147, 0x00F1, 0x00F0
+WM_ACTIVATE, WA_INACTIVE, WA_ACTIVE = 0x0006, 0, 1
+WM_ENTERIDLE, MSGF_DIALOGBOX = 0x0121, 0
+WM_TIMER, IDT_MODAL_AUDIO_FOCUS = 0x0113, 0x5648
+WM_TEST_SET_FOREGROUND, WM_TEST_CREATE_MODAL = 0x8040, 0x8041
+WM_TEST_START_MODAL_POLL, WM_TEST_STOP_MODAL_POLL = 0x8042, 0x8043
 IDOK, IDCANCEL, IDC_SCALE, IDC_ASPECT, IDC_VSYNC, IDC_FULL, IDC_DEFAULTS = 1, 2, 101, 102, 103, 104, 105
 IDC_STATUS, IDC_DISC, IDC_INSTALL, IDC_PROGRESS = 107, 108, 111, 112
+IDC_LANGUAGE, IDC_AMBIENCE, IDC_EFFECTS, IDC_SAVE = 113, 114, 115, 116
 WM_SETTEXT, WM_GETTEXT, PBM_GETPOS = 0x000C, 0x000D, 0x0408
 VIDEO_VARS = ("VH_SCALE", "VH_ASPECT", "VH_VSYNC", "RECOMP_FULLSCREEN", "RECOMPLAUNCHER_DATA",
-              "RECOMPLAUNCHER_MODE", "RECOMPLAUNCHER")
+              "RECOMPLAUNCHER_MODE", "RECOMPLAUNCHER", "VH_GAME_LANGUAGE")
 
 
 def hidden():
@@ -92,12 +99,13 @@ class StubOptions(unittest.TestCase):
             f'call "{vcvars}" >nul || exit /b 9\r\n'
             f'cd /d "{src / "stub"}"\r\n'
             f'rc /nologo /fo "{out / "vh_stub.res"}" vh_stub.rc || exit /b 8\r\n'
-            f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /I"{src}" '
+            f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /DVH_OPTIONS_TEST /I"{src}" /I"{src / "stub"}" '
             f'"{src / "stub/vh_stub.c"}" "{src / "stub/vh_settings.c"}" "{src / "stub/vh_options_window.c"}" '
+            f'"{ROOT / "harness/tests/fake_menu_audio.c"}" '
             f'"{src / "stub/vh_proc.c"}" '
             f'"{src / "vh_launch.c"}" "{out / "vh_stub.res"}" /Fo"{out}\\\\" /Fe"{out / "GabrielRecomp.exe"}" '
-            f'/link /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib user32.lib gdi32.lib comctl32.lib comdlg32.lib '
-            f'ole32.lib || exit /b 7\r\n'
+            f'/link /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib user32.lib gdi32.lib comctl32.lib comdlg32.lib winmm.lib '
+            f'ole32.lib uxtheme.lib || exit /b 7\r\n'
             f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS "{ROOT / "harness/tests/fake_game.c"}" '
             f'/Fo"{out}\\\\" /Fe"{out / "fake_game.exe"}" '
             # a window program like the real game: a console one would open a terminal window
@@ -124,11 +132,31 @@ class StubOptions(unittest.TestCase):
 
     def setUp(self):
         self.data = Path(tempfile.mkdtemp(dir=self.tmp, prefix="data "))
+        self.audio_log = self.data / "menu-audio.log"
+
+    def audio_states(self):
+        if not self.audio_log.exists():
+            return []
+        return [tuple(int(value) for value in line.split())
+                for line in self.audio_log.read_text(encoding="ascii").splitlines()]
+
+    def test_launcher_embeds_icon(self):
+        with resources(self.stub) as read:
+            check_icon(self, read)
+
+    def test_launcher_embeds_bounded_fireplace_loop(self):
+        with resources(self.stub) as read:
+            check_fireplace(self, read)
+
+    def test_launcher_embeds_high_resolution_backdrop(self):
+        with resources(self.stub) as read:
+            check_backdrop(self, read)
 
     def build_game(self):
         (self.data / "build").mkdir(exist_ok=True)
         (self.data / "game").mkdir(exist_ok=True)
         (self.data / "build/GabrielRecomp-game.exe").write_bytes(self.fake.read_bytes())
+        (self.data / "build/prepared.json").write_text("{}", encoding="ascii")
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if k.upper() not in VIDEO_VARS}
@@ -151,6 +179,38 @@ class StubOptions(unittest.TestCase):
         return [str(self.stub), f"--game={self.data / 'game'}", "--data", str(self.data)]
 
     # --- RecompLauncher's Play: no window, settings.ini applied -----------------------------
+    def test_interrupted_rebuild_cannot_start_a_leftover_exe(self):
+        self.build_game()
+        (self.data / "build/prepared.json").unlink()
+        r = subprocess.run(self.launcher_args(), env=self.env(RECOMPLAUNCHER="1"), timeout=60,
+                           startupinfo=hidden(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("has not been built", r.stdout)
+        self.assertIsNone(self.run_txt())
+
+    def test_stale_standalone_build_offers_update_from_retained_copy(self):
+        self.build_game()
+        (self.data / "game/default.xbe").touch()
+        release = self.data / "preview"
+        (release / "runtime").mkdir(parents=True)
+        stub = release / "GabrielRecomp.exe"
+        stub.write_bytes(self.stub.read_bytes())
+        (release / "runtime/build_id.txt").write_text("0.1.2-current\n", encoding="ascii")
+        marker = self.data / "build/prepared.json"
+        for current, build_id in ((False, "0.1.1-old"), (True, "0.1.2-current")):
+            marker.write_text(f'{{\n "build_id": "{build_id}"\n}}', encoding="ascii")
+            p = subprocess.Popen([str(stub)], env=self.env(RECOMPLAUNCHER_DATA=str(self.data)), startupinfo=hidden())
+            self.addCleanup(self.end, p)
+            w = find_window(p.pid)
+            self.assertTrue(w)
+            self.assertEqual(bool(user32.IsWindowEnabled(user32.GetDlgItem(w, IDOK))), current)
+            self.assertEqual(bool(user32.IsWindowEnabled(user32.GetDlgItem(w, IDC_INSTALL))), not current)
+            if not current:
+                self.assertEqual(get_text(user32.GetDlgItem(w, IDC_DISC)), str(self.data / "game"))
+                self.assertIn("Update", get_text(user32.GetDlgItem(w, IDC_STATUS)))
+            user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+            self.assertEqual(p.wait(30), 0)
+
     def test_play_from_launcher_applies_settings_without_window(self):
         self.build_game()
         (self.data / "settings.ini").write_text("[video]\nscale = 2\naspect = blur\n", encoding="ascii")
@@ -170,6 +230,21 @@ class StubOptions(unittest.TestCase):
         self.assertEqual([run[k] for k in ("VH_SCALE", "VH_ASPECT", "VH_VSYNC", "RECOMP_FULLSCREEN")],
                          ["", "", "", ""])
         self.assertFalse((self.data / "settings.ini").exists())  # Play never writes it
+        self.assertEqual(run["VH_GAME_LANGUAGE"], "")
+
+    def test_play_from_launcher_applies_spanish(self):
+        self.build_game()
+        (self.data / "settings.ini").write_text("[game]\nlanguage=es\n", encoding="ascii")
+        r = subprocess.run(self.launcher_args(), env=self.env(), timeout=60, startupinfo=hidden())
+        self.assertEqual(r.returncode, 7)
+        self.assertEqual(self.game_run()["VH_GAME_LANGUAGE"], "es")
+
+    def test_unsupported_language_does_not_override_original(self):
+        self.build_game()
+        (self.data / "settings.ini").write_text("[game]\nlanguage=es-extra\n", encoding="ascii")
+        r = subprocess.run(self.launcher_args(), env=self.env(), timeout=60, startupinfo=hidden())
+        self.assertEqual(r.returncode, 7)
+        self.assertEqual(self.game_run()["VH_GAME_LANGUAGE"], "")
 
     def test_player_launch_options_win_over_the_file(self):
         self.build_game()
@@ -198,7 +273,9 @@ class StubOptions(unittest.TestCase):
             p.wait(30)
 
     def start_window(self, *args, **env):
-        p = subprocess.Popen([str(self.stub), *args], env=self.env(RECOMPLAUNCHER_DATA=str(self.data), **env),
+        p = subprocess.Popen([str(self.stub), *args],
+                             env=self.env(RECOMPLAUNCHER_DATA=str(self.data),
+                                          VH_MENU_AUDIO_TEST_LOG=str(self.audio_log), **env),
                              startupinfo=hidden())
         self.addCleanup(self.end, p)
         w = find_window(p.pid)
@@ -207,6 +284,74 @@ class StubOptions(unittest.TestCase):
             self.fail("options window not found")
         self.assertFalse(user32.IsWindowVisible(w))  # the test never shows anything
         return p, w
+
+    def test_modal_audio_tracks_foreground_changes_while_owner_stays_disabled(self):
+        (self.data / "settings.ini").write_text("[launcher]\nambience=1\neffects=0\n", encoding="ascii")
+        p, w = self.start_window()
+        try:
+            dialog = user32.SendMessageW(w, WM_TEST_CREATE_MODAL, 0, 0)
+            self.assertTrue(dialog, "could not create the owned modal-window fixture")
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, dialog)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_ACTIVE, 0)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+
+            # A native file/folder picker disables its owner; the owned dialog remains foreground.
+            user32.EnableWindow(w, False)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_INACTIVE, 0)
+            user32.SendMessageW(w, WM_ENTERIDLE, MSGF_DIALOGBOX, dialog)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+
+            # Alt-tabbing leaves the owner disabled but moves the foreground elsewhere.
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, 0)
+            user32.SendMessageW(w, WM_ENTERIDLE, MSGF_DIALOGBOX, dialog)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 0))
+
+            # Returning to the still-open owned dialog resumes ambience.
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, dialog)
+            user32.SendMessageW(w, WM_ENTERIDLE, MSGF_DIALOGBOX, dialog)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+
+            # After the dialog closes, ordinary app deactivation still pauses audio.
+            user32.EnableWindow(w, True)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_ACTIVE, 0)
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, 0)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_INACTIVE, 0)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 0))
+        finally:
+            user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+            self.assertEqual(p.wait(60), 0)
+
+    def test_modal_audio_timer_updates_focus_without_enteridle(self):
+        (self.data / "settings.ini").write_text("[launcher]\nambience=1\neffects=0\n", encoding="ascii")
+        p, w = self.start_window()
+        try:
+            dialog = user32.SendMessageW(w, WM_TEST_CREATE_MODAL, 0, 0)
+            self.assertTrue(dialog, "could not create the owned modal-window fixture")
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, dialog)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_ACTIVE, 0)
+            user32.EnableWindow(w, False)
+            user32.SendMessageW(w, WM_ACTIVATE, WA_INACTIVE, 0)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+
+            # Exercise the real timer and message queue, not a synthetic WM_TIMER.
+            before_poll = len(self.audio_states())
+            user32.SendMessageW(w, WM_TEST_START_MODAL_POLL, 0, 0)
+            self.assertTrue(self.wait_for(
+                lambda: len(self.audio_states()) > before_poll and self.audio_states()[-1] == (1, 0, 1),
+                timeout=2), "modal focus timer did not fire")
+
+            # Some modal dialogs suppress WM_ENTERIDLE; polling must still track alt-tab.
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, 0)
+            self.assertTrue(self.wait_for(lambda: self.audio_states()[-1] == (1, 0, 0), timeout=2),
+                            "audio did not pause after the foreground left the owned dialog")
+
+            user32.SendMessageW(w, WM_TEST_SET_FOREGROUND, 0, dialog)
+            self.assertTrue(self.wait_for(lambda: self.audio_states()[-1] == (1, 0, 1), timeout=2),
+                            "audio did not resume when the owned dialog returned to foreground")
+            user32.SendMessageW(w, WM_TEST_STOP_MODAL_POLL, 0, 0)
+        finally:
+            user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+            self.assertEqual(p.wait(60), 0)
 
     def test_window_play_saves_and_starts_the_game(self):
         self.build_game()
@@ -225,6 +370,53 @@ class StubOptions(unittest.TestCase):
         run = self.game_run()
         self.assertEqual((run["VH_SCALE"], run["VH_ASPECT"], run["VH_VSYNC"]), ("3", "zoom", "1"))
         self.assertIn(f'"--game={self.data / "game"}" "--data" "{self.data}"', run["cmd"])
+
+    def test_pressing_enter_on_save_does_not_start_the_game(self):
+        self.build_game()
+        p, w = self.start_window()
+        button = user32.GetDlgItem(w, IDC_SAVE)
+        user32.PostMessageW(button, 0x0100, 0x0D, 1)  # WM_KEYDOWN, VK_RETURN
+        deadline = time.monotonic() + 5
+        while not (self.data / "settings.ini").exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(get_text(user32.GetDlgItem(w, IDC_STATUS)), "Options saved.")
+        self.assertIsNone(p.poll())
+        self.assertIsNone(self.run_txt())
+        user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.assertEqual(p.wait(60), 0)
+
+    def test_play_can_use_unsaved_options_for_this_launch(self):
+        self.build_game()
+        (self.data / "settings.ini.tmp").mkdir()
+        p, w = self.start_window()
+        user32.SendMessageW(user32.GetDlgItem(w, IDC_LANGUAGE), CB_SETCURSEL, 1, 0)
+        user32.SendMessageW(w, WM_COMMAND, IDOK, 0)
+        self.assertEqual(p.wait(5), 7)
+        self.assertEqual(self.game_run()["VH_GAME_LANGUAGE"], "es")
+        self.assertFalse((self.data / "settings.ini").exists())
+
+    def test_save_options_without_installing_or_starting_the_game(self):
+        p, w = self.start_window()
+        lang = user32.GetDlgItem(w, IDC_LANGUAGE)
+        self.assertTrue(lang, "missing game language selector")
+        self.assertEqual(user32.SendMessageW(lang, CB_GETCURSEL, 0, 0), 0)
+        user32.SendMessageW(lang, CB_SETCURSEL, 1, 0)
+        self.assertEqual(user32.SendMessageW(user32.GetDlgItem(w, IDC_AMBIENCE), BM_GETCHECK, 0, 0), 0)
+        self.assertEqual(user32.SendMessageW(user32.GetDlgItem(w, IDC_EFFECTS), BM_GETCHECK, 0, 0), 0)
+        user32.SendMessageW(user32.GetDlgItem(w, IDC_AMBIENCE), BM_SETCHECK, 1, 0)
+        user32.SendMessageW(w, WM_COMMAND, IDC_SAVE, 0)
+        ini = (self.data / "settings.ini").read_text(encoding="ascii")
+        for line in ("language = es", "ambience = 1", "effects = 0"):
+            self.assertIn(line, ini)
+        self.assertIsNone(p.poll())
+        self.assertIsNone(self.run_txt())
+        user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.assertEqual(p.wait(60), 0)
+        p, w = self.start_window()
+        self.assertEqual(user32.SendMessageW(user32.GetDlgItem(w, IDC_LANGUAGE), CB_GETCURSEL, 0, 0), 1)
+        self.assertEqual(user32.SendMessageW(user32.GetDlgItem(w, IDC_AMBIENCE), BM_GETCHECK, 0, 0), 1)
+        user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.assertEqual(p.wait(60), 0)
 
     def test_window_shows_saved_settings_and_defaults_button(self):
         self.build_game()
@@ -267,7 +459,9 @@ class StubOptions(unittest.TestCase):
 
     # --- Not built yet: the window installs from the player's disc --------------------------
     def start_release_window(self):
-        p = subprocess.Popen([str(self.rel / "GabrielRecomp.exe")], env=self.env(RECOMPLAUNCHER_DATA=str(self.data)),
+        p = subprocess.Popen([str(self.rel / "GabrielRecomp.exe")],
+                             env=self.env(RECOMPLAUNCHER_DATA=str(self.data),
+                                          VH_MENU_AUDIO_TEST_LOG=str(self.audio_log)),
                              startupinfo=hidden())
         self.addCleanup(self.end, p)
         w = find_window(p.pid)
@@ -292,6 +486,29 @@ class StubOptions(unittest.TestCase):
                 return True
             time.sleep(0.1)
         return False
+
+    def test_install_progress_keeps_fireplace_ambience_playing(self):
+        (self.data / "settings.ini").write_text("[launcher]\nambience=1\neffects=0\n", encoding="ascii")
+        p, w = self.start_release_window()
+        try:
+            user32.SendMessageW(w, WM_ACTIVATE, WA_ACTIVE, 0)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+            audio_index = len(self.audio_states())
+            disc = self.tmp / "audio-test.iso"
+            self.install(w, disc)
+            self.assertTrue(self.wait_for(
+                lambda: "Recompiling" in get_text(user32.GetDlgItem(w, IDC_STATUS))),
+                "the fake installer did not reach its progress state")
+            during_install = self.audio_states()[audio_index:]
+            self.assertTrue(during_install, "the install path did not report audio state")
+            self.assertTrue(all(state == (1, 0, 1) for state in during_install), during_install)
+            self.assertEqual(self.audio_states()[-1], (1, 0, 1))
+            self.assertTrue(self.wait_for(lambda: user32.IsWindowEnabled(user32.GetDlgItem(w, IDOK))))
+        finally:
+            if p.poll() is None:
+                self.assertTrue(self.wait_for(lambda: user32.IsWindowEnabled(user32.GetDlgItem(w, IDOK))))
+                user32.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+                self.assertEqual(p.wait(60), 0)
 
     def test_window_installs_from_the_disc_then_plays(self):
         p, w = self.start_release_window()

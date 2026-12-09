@@ -57,6 +57,15 @@ int wmain(int argc, wchar_t **argv)
     swprintf_s(path, MAX_PATH * 2, L"%s\\build\\GabrielRecomp-game.exe", data);
     if (!CopyFileW(src, path, FALSE))
         return 9;
+    swprintf_s(path, MAX_PATH * 2, L"%s\\build\\prepared.json", data);
+    {
+        FILE *ready = _wfopen(path, L"w");
+        if (!ready)
+            return 9;
+        fputs("{}", ready);
+        if (fclose(ready) != 0)
+            return 9;
+    }
     printf("progress 1.000 Ready to play\n");
     return 0;
 }
