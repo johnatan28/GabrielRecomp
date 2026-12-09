@@ -330,6 +330,10 @@ class PrepareTests(unittest.TestCase):
         self.assertTrue(m["prepare"]["keeps_copy"])
         self.assertEqual(m["folders"]["game"][0]["path"], "{data}/game")
 
+    def test_manifest_play_opens_the_options_window(self):
+        m = json.loads((Path(__file__).resolve().parents[2] / "recomplauncher.json").read_text(encoding="utf-8"))
+        self.assertEqual(m["start"]["args"], ["--options", "--game={data}/game", "--data", "{data}"])
+
 
 if __name__ == "__main__":
     unittest.main()

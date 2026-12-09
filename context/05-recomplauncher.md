@@ -11,7 +11,7 @@ Re-validate after any change to the manifest.
   `runtime\python\python.exe runtime\prepare\prepare.py`, extracts the disc into `{data}/game`, builds the
   game code on the player's PC with the bundled toolchain and writes `{data}/build/prepared.json` last.
   `done`: that file. Generated code is never shipped.
-- `start`: `GabrielRecomp.exe --game={data}/game --data {data}`. It runs `{data}\build\GabrielRecomp-game.exe`.
+- `start`: `GabrielRecomp.exe --options --game={data}/game --data {data}`. Play opens the options window (video, game language, audio); its Play button runs `{data}\build\GabrielRecomp-game.exe`.
 - Saves in `{data}/saves`, logs in `{data}/logs`.
 - Release zip `GabrielRecomp-vX.Y.Z-windows-x64.zip` (built by `launcher/package.py`) with
   `recomplauncher.json` at its top. The zip holds no game code and no game files.
