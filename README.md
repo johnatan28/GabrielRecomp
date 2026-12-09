@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and some can glitch or freeze, including a Hyde cutscene, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight, a buggy line along the frame edges, solid black ground shadows at 2x internal scale (a workaround keeps small render targets, such as the 126x126 shadow map, at 1x), and menu-audio pausing in the pickers and during installation are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and some can glitch or freeze, including a Hyde cutscene, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight, a buggy line along the frame edges, solid black ground shadows at 2x internal scale (a workaround keeps small render targets, such as the 126x126 shadow map, at 1x), and menu-audio pausing in the pickers and during installation are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental; the maintainer saw Spanish text and voice in one test, and a full playthrough is not verified. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
@@ -83,7 +83,7 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music ⬜), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
 | 🏰 | **7** | Playable start-to-finish + extras: widescreen ✅, resolution scaling ✅, high FPS ⬜ (options; the original is the default) | 🟡 In progress |
-| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1 and v0.1.2 ✅, RecompLauncher listing ✅ | 🟡 In progress |
+| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1, v0.1.2 and v0.1.3 ✅, RecompLauncher listing ✅ | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
 
