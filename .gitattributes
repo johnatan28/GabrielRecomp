@@ -5,3 +5,6 @@
 *.png binary
 *.ico binary
 launcher/*.txt text eol=crlf
+
+# Exclude development-only tests and diagnostics from GitHub language stats.
+/harness/** -linguist-detectable
