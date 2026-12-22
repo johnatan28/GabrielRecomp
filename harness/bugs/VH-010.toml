@@ -1,6 +1,6 @@
 id = "VH-010"
 title = "Some items after the boss look too dark (menu / HUD)"
-status = "open"
+status = "fix-unverified"
 area = "gpu"
 reported = "2026-12-04"
 reported_by = "johnatan"
@@ -19,3 +19,20 @@ hypothesis = "HYPOTHESIS (unproven): a texture format / combiner path (alpha, ga
 
 repro_scenario = ""
 repro_gap = "Screenshot now exists (clang build). Still open: is the MSVC build the same (rules out the compiler) and how dark is the preview on hardware/xemu (the item model is lit by the menu's own lights, so some darkness may be original). Repro: any save, Start > Inventory > Weapons."
+evidence_2026_12_22 = """
+Cause: the back end never culled. The preview's model is drawn with CULL_FACE enabled (BACK), so its far, unlit side was painted over
+the near one. Now SET_CULL_FACE_ENABLE / SET_CULL_FACE / SET_FRONT_FACE reach the rasterizer state and strips wind consistently
+(RECOMP_STRIP_ALT_WINDING=1). Lab A/B, same build, same input (logs/lab/20261222, runs cull and nocull; VH_NO_CULL=1 is the old
+behaviour): Pistols and Tojo Blades go from a black silhouette to the lit, coloured model.
+Regression check, one switch apart (same build, same alley view, 1x: 22132254-rgalleyoff with VH_NO_CULL=1 and 22132144-rgalleyon). Of the
+pixels that change by more than 10/255, all 871 at 60 s and 921 of 923 at 64 s (the other two are beside his shadow) belong to the hero,
+whole in both and only slightly apart in his idle pose, or to a thin lit strip at the edge of the right-hand wall, which culling removes.
+At 4x the strip is in 22121102-fightA (the day's three renderer changes off) and gone in 22121336-fightB. Only this view was compared with
+a single switch; other scenes were not.
+"""
+
+[[history]]
+at = "2026-12-22T13:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "face culling and strip winding implemented; lab A/B shows the preview lit, needs the player's confirmation"

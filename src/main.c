@@ -585,6 +585,7 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
             (unsigned long long)ep->ContextRecord->Rip,
             (unsigned long long)fault_addr,
             ep->ExceptionRecord->ExceptionInformation[0] ? "write" : "read");
+        fflush(stderr);                 /* in case printing the rest faults too */
         fprintf(stderr, "  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n",
             g_eax, g_ecx, g_edx, g_esp);
         fprintf(stderr, "  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n",
@@ -635,6 +636,30 @@ static void vh_setenv_default(const char *name, const char *value)
         _putenv_s(name, value);
 }
 
+/* The log. The C runtime writes an unbuffered stream that is not a console one character at a time: the executor's
+ * ten-second report (88 lines, 8000 WriteFile calls) held the renderer for 35 ms -- a dropped frame every ten seconds
+ * (VH-008) -- and each line a title thread logged cost it a good part of a millisecond. So both streams are buffered and a
+ * thread of their own writes them out. ExitProcess and _exit flush them; the crash handler and the window's close, which
+ * ends in TerminateProcess, flush explicitly, so the tail of the log is never lost. */
+#define VH_LOG_FLUSH_MS 50
+
+static DWORD WINAPI vh_log_thread(LPVOID p)
+{
+    (void)p;
+    for (;;) {
+        Sleep(VH_LOG_FLUSH_MS);
+        fflush(stdout);
+        fflush(stderr);
+    }
+    return 0;
+}
+
+static void vh_log_buffer(FILE *f)
+{
+    setvbuf(f, NULL, _IOFBF, 1 << 16);
+}
+
+
 /* launcher: 1 when started with --game/--data. The game folder is then
  * absolute and the working directory is <data>\logs (vh_setup_data_dir), so
  * neither the exe-relative game probe nor the logs\ prefix apply. */
@@ -679,6 +704,17 @@ static void vh_launch_defaults(int launcher)
      *    CPU; the sound thread and the game raced without it). */
     vh_setenv_default("RECOMP_CONTIG_AVOID_IMAGE", "1");
     vh_setenv_default("RECOMP_GUEST_LOCK", "1");
+    /*  - triangle strips whose triangles all wind the same way, as the console
+     *    draws them: the renderer culls by winding (VH-010). */
+    vh_setenv_default("RECOMP_STRIP_ALT_WINDING", "1");
+    /*  - the stereo mix of the 32 mix bins. On the console the game's own DSP programs make it (data/xbxDSP1.bin and the
+     *    XBE's encoder); the toolkit's DSP is a stub, so these are their gains, measured by running both programs on a test
+     *    signal in each bin. The music and the ambience (11-14) leave the console twice as loud as they came out of the
+     *    plain sum (VH-001), and the 3D sounds (x: 6-9) go through a crosstalk canceller that also adds bass (VH-009). */
+    vh_setenv_default("RECOMP_APU_MIXDOWN",
+                      "0:1:0,1:0:1,2:.7071:.7071,4:.7071:0,5:0:.7071,x6:1:0,x7:0:1,x8:.7071:0,x9:0:.7071,11:2:0,12:0:2,"
+                      "13:1.4142:0,14:0:1.4142,15:1.4142:1.4142,x16:1:0,x17:0:1,x18:.7071:0,x19:0:.7071");
+    vh_setenv_default("RECOMP_APU_XTALK", "-0.05854:0.92404:11");
     plain = getenv("RECOMP_PB_EXEC") == NULL;
     if (!plain)
         return;
@@ -697,7 +733,7 @@ static void vh_launch_defaults(int launcher)
             CreateDirectoryA(dir, NULL);
             CopyFileA(last, prev, FALSE);
             if (freopen(last, "w", stderr))
-                setvbuf(stderr, NULL, _IONBF, 0);
+                vh_log_buffer(stderr);
         }
     }
 }
@@ -740,9 +776,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     (void)nCmdShow;
 
-    /* Unbuffered output for immediate visibility during debugging */
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    vh_log_buffer(stdout);
+    vh_log_buffer(stderr);
+    CloseHandle(CreateThread(NULL, 0, vh_log_thread, NULL, 0, NULL));
     vh_note_stderr();
 
     /* RecompLauncher mode (--game/--data). No arguments: original behaviour.

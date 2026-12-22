@@ -8,3 +8,11 @@ needs_human = true
 symptom = "RecompLauncher v0.1.3 report: the game hangs or stutters when the player tries to jump onto the chandelier in the first act. Public text does not differentiate a freeze, crash, or temporary stall."
 repro_scenario = ""
 repro_gap = "Get the attached log and match exact checkpoint and jump input. Do not assign this to the Hyde fight crash (VH-003) without a matching crash signature."
+evidence_2026_12_22 = """
+Place identified, not reproduced: the first playable room, M00/ND_R02 (New Game, control about 105 s after launch), has the hanging
+chandelier (ND_CHANDELIER) and the script zones grapple_zone_straight and grapple_zone_swing ("Hold Aim, then press the Check button to
+grapple and swing to the other side"). Not reproduced: lab run 22130455-live1 (build 002d4feb95cb857d, 1x, 545 s, driven live) climbed to the gallery, fired the grapple at the
+chandelier twice (hold RT, then B), swung, and jumped off twice, landing on the ground floor both times. 60 fps throughout, no hitch over
+120 ms in play, no crash or bug check, clean exit. NOT covered: landing on the far gallery and the "hyderafters" cutscene it starts. The
+report is about v0.1.3; its log is still needed.
+"""

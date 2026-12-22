@@ -19,6 +19,11 @@ hypothesis = "The XDK's +0.53125 offset left column 0 / row 0 never drawn, so th
 
 repro_scenario = "continue-save"
 
+evidence_2026_12_22 = """
+Lab screenshots of this day (273, at 1x to 6x, menus, cutscenes, village, cathedral): edge rows and columns compared with their
+neighbours; no stray line. The two highest differences are scene content at the right edge and the scaled border of the letterbox.
+"""
+
 [[detector]]
 id = "screenshot_edge_clean"
 max_mean_diff = 40

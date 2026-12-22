@@ -9,13 +9,13 @@ from test_launch_args import ROOT, find_vcvars
 
 
 class GraphicsPolicies(unittest.TestCase):
-    def test_readback_and_widescreen(self):
+    def test_native_policies(self):
         vcvars = find_vcvars()
         if vcvars is None:
             self.skipTest("MSVC (vcvars64.bat) not found")
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as directory:
             tmp = Path(directory)
-            for name in ("readback_policy_test", "widescreen_test"):
+            for name in ("readback_policy_test", "raster_policy_test", "widescreen_test"):
                 with self.subTest(name=name):
                     source = ROOT / "harness" / "tests" / (name + ".c")
                     exe = tmp / (name + ".exe")

@@ -44,8 +44,7 @@
  * plane). Batches without it (pre-transformed, or a title that never
  * programmed the combiners) take the old path: stage 0 x diffuse.
  * VH_NO_RC=1 forces the old path (comparison). Not modelled: bump-env and
- * dot-product stage modes (read zero, as on the CPU path), culling (the
- * executor already culls nothing; CullNone here).
+ * dot-product stage modes (read zero, as on the CPU path).
  */
 #define COBJMACROS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -63,6 +62,7 @@
 
 #include "nv2a_backend.h"
 #include "vh_readback_policy.h"
+#include "vh_raster_policy.h"
 #include "../vh_widescreen.h"
 
 extern ptrdiff_t g_xbox_mem_offset;
@@ -170,6 +170,21 @@ static const char *k_rc_hlsl =
 "  float2 inv_rt; float2 aa; float zscale_inv; float alpha_ref; uint alpha_func; uint pad0;\n"
 "  uint4 cicw[2]; uint4 aicw[2]; uint4 cocw[2]; uint4 aocw[2]; uint4 f0c[2]; uint4 f1c[2];\n"
 "  uint4 fin; uint4 misc; float4 tex_scale[4]; };\n"
+"#ifndef SPEC\n"          /* the generic shader reads the combiner setup per pixel; spec_source() makes it constant */
+"#define K_CICW(s) cicw[(s) >> 2][(s) & 3]\n"
+"#define K_AICW(s) aicw[(s) >> 2][(s) & 3]\n"
+"#define K_COCW(s) cocw[(s) >> 2][(s) & 3]\n"
+"#define K_AOCW(s) aocw[(s) >> 2][(s) & 3]\n"
+"#define K_FIN0 fin.x\n"
+"#define K_FIN1 fin.y\n"
+"#define K_CTL misc.x\n"
+"#define K_STG misc.y\n"
+"#define K_CLIP misc.w\n"
+"#define K_AFUNC alpha_func\n"
+"#define K_BOUND(st) (tex_scale[st].w != 0)\n"
+"#define K_CUBE(st) (tex_scale[st].z != 0)\n"
+"#define K_LOOP\n"
+"#endif\n"
 "struct VI { float3 p : POSITION; float rhw : TEXCOORD1; float4 c : COLOR0; float2 uv : TEXCOORD0;\n"
 "  float4 c1 : COLOR1; float fog : TEXCOORD5; float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7;\n"
 "  float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
@@ -196,14 +211,14 @@ static const char *k_rc_hlsl =
 "  return float3(map_in(v.x, b), map_in(v.y, b), map_in(v.z, b)); }\n"
 "float rd_a(float4 R[16], uint b) { float4 r = R[b & 15]; return map_in((b & 0x10) ? r.a : r.b, b); }\n"
 "float4 fetch(uint st, float4 tc, Texture2D t2, TextureCube tcb, SamplerState ss, inout bool keep) {\n"
-"  uint mode = (misc.y >> (st * 5)) & 31; float4 sc = tex_scale[st];\n"
+"  uint mode = (K_STG >> (st * 5)) & 31; float4 sc = tex_scale[st];\n"
 "  if (mode == 0) return float4(0, 0, 0, 1);\n"
-"  if (mode == 1 || mode == 2) { if (sc.w == 0) return 1; float q = tc.w != 0 ? tc.w : 1.0;\n"
+"  if (mode == 1 || mode == 2) { if (!K_BOUND(st)) return 1; float q = tc.w != 0 ? tc.w : 1.0;\n"
 "    return t2.Sample(ss, tc.xy / q * sc.xy); }\n"
-"  if (mode == 3) { if (sc.w == 0) return 1; if (sc.z != 0) return tcb.Sample(ss, tc.xyz);\n"
+"  if (mode == 3) { if (!K_BOUND(st)) return 1; if (K_CUBE(st)) return tcb.Sample(ss, tc.xyz);\n"
 "    return t2.Sample(ss, tc.xy * sc.xy); }\n"
 "  if (mode == 4) return saturate(tc);\n"
-"  if (mode == 5) { [unroll] for (uint j = 0; j < 4; j++) { bool ge = (misc.w >> (st * 4 + j)) & 1;\n"
+"  if (mode == 5) { [unroll] for (uint j = 0; j < 4; j++) { bool ge = (K_CLIP >> (st * 4 + j)) & 1;\n"
 "      if (ge ? tc[j] >= 0 : tc[j] < 0) keep = false; } return 0; }\n"
 "  return 0; }\n"
 "float4 rc_ps(VO i) : SV_Target {\n"
@@ -214,10 +229,10 @@ static const char *k_rc_hlsl =
 "  [unroll] for (k = 0; k < 16; k++) R[k] = 0;\n"
 "  float4 fogc = unpackc(misc.z); R[3] = float4(fogc.b, fogc.g, fogc.r, saturate(i.fog));\n"
 "  R[4] = i.c0; R[5] = i.c1; R[8] = t[0]; R[9] = t[1]; R[10] = t[2]; R[11] = t[3];\n"
-"  R[12].a = (misc.y & 31) ? t[0].a : 1.0;\n"
-"  uint n = min(misc.x & 255, 8), flags = misc.x >> 8;\n"
-"  for (s = 0; s < n; s++) {\n"
-"    uint icw = U8(cicw, s), ocw = U8(cocw, s), aicw_ = U8(aicw, s), aocw_ = U8(aocw, s);\n"
+"  R[12].a = (K_STG & 31) ? t[0].a : 1.0;\n"
+"  uint n = min(K_CTL & 255, 8), flags = K_CTL >> 8;\n"
+"  K_LOOP for (s = 0; s < n; s++) {\n"
+"    uint icw = K_CICW(s), ocw = K_COCW(s), aicw_ = K_AICW(s), aocw_ = K_AOCW(s);\n"
 "    uint fl = ocw >> 12, afl = aocw_ >> 12;\n"
 "    R[1] = unpackc(U8(f0c, (flags & 0x010) ? s : 0)); R[2] = unpackc(U8(f1c, (flags & 0x100) ? s : 0));\n"
 "    bool mux = (flags & 1) ? R[12].a >= 0.5 : ((int(R[12].a * 255.0) & 1) != 0);\n"
@@ -241,18 +256,18 @@ static const char *k_rc_hlsl =
 "    d = (aocw_ >> 8) & 15; if (d) R[d].a = ams;\n"
 "    R[0] = 0; }\n"
 "  float4 o;\n"
-"  if (fin.x || fin.y) {\n"
-"    uint ff = fin.y & 255; R[1] = unpackc(fin.z); R[2] = unpackc(fin.w);\n"
+"  if (K_FIN0 || K_FIN1) {\n"
+"    uint ff = K_FIN1 & 255; R[1] = unpackc(fin.z); R[2] = unpackc(fin.w);\n"
 "    float3 a = (ff & 0x40) ? 1.0 - R[5].rgb : R[5].rgb, b = (ff & 0x20) ? 1.0 - R[12].rgb : R[12].rgb;\n"
 "    R[14] = float4((ff & 0x80) ? saturate(a + b) : a + b, 0);\n"
-"    float3 E = rd_rgb(R, fin.y >> 24), F = rd_rgb(R, fin.y >> 16); R[15] = float4(E * F, 0);\n"
-"    float3 A = rd_rgb(R, fin.x >> 24), B = rd_rgb(R, fin.x >> 16), C = rd_rgb(R, fin.x >> 8), D = rd_rgb(R, fin.x);\n"
-"    o = float4(D + C * (1.0 - A) + B * A, rd_a(R, fin.y >> 8));\n"
+"    float3 E = rd_rgb(R, K_FIN1 >> 24), F = rd_rgb(R, K_FIN1 >> 16); R[15] = float4(E * F, 0);\n"
+"    float3 A = rd_rgb(R, K_FIN0 >> 24), B = rd_rgb(R, K_FIN0 >> 16), C = rd_rgb(R, K_FIN0 >> 8), D = rd_rgb(R, K_FIN0);\n"
+"    o = float4(D + C * (1.0 - A) + B * A, rd_a(R, K_FIN1 >> 8));\n"
 "  } else o = R[12];\n"
 "  o = saturate(o);\n"
-"  if (alpha_func) {\n"
+"  if (K_AFUNC) {\n"
 "    float a = round(o.a * 255.0), r = round(alpha_ref * 255.0); bool ok = true;\n"
-"    switch (alpha_func - 0x200) {\n"
+"    switch (K_AFUNC - 0x200) {\n"
 "      case 0: ok = false; break; case 1: ok = a < r; break; case 2: ok = a == r; break; case 3: ok = a <= r; break;\n"
 "      case 4: ok = a > r; break; case 5: ok = a != r; break; case 6: ok = a >= r; break; default: ok = true; break; }\n"
 "    if (!ok) discard; }\n"
@@ -689,6 +704,7 @@ static void blit(ID3D11ShaderResourceView *src, ID3D11RenderTargetView *dst,
     ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &dst, NULL);
     ID3D11DeviceContext_OMSetBlendState(s_ctx, NULL, NULL, 0xFFFFFFFFu);
     ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, NULL, 0);
+    ID3D11DeviceContext_RSSetState(s_ctx, s_rs);        /* not the title's last culling */
     ID3D11DeviceContext_RSSetViewports(s_ctx, 1, &vp);
     ID3D11DeviceContext_IASetInputLayout(s_ctx, NULL);
     ID3D11DeviceContext_VSSetShader(s_ctx, s_blit_vs, NULL, 0);
@@ -1312,7 +1328,7 @@ static D3D11_STENCIL_OP map_sop(uint32_t op)
 
 typedef struct { uint32_t key[6]; void *obj; } StateEntry;
 #define MAX_STATE 256
-static StateEntry s_blend_cache[MAX_STATE], s_depth_cache[MAX_STATE], s_samp_cache[MAX_STATE];
+static StateEntry s_blend_cache[MAX_STATE], s_depth_cache[MAX_STATE], s_samp_cache[MAX_STATE], s_raster_cache[MAX_STATE];
 
 static void *state_lookup(StateEntry *c, const uint32_t key[6])
 {
@@ -1388,6 +1404,65 @@ static ID3D11DepthStencilState *depth_state(const Nv2aRenderState *r, int has_z)
     if (FAILED(ID3D11Device_CreateDepthStencilState(s_dev, &d, &s)))
         return NULL;
     state_store(s_depth_cache, key, s);
+    return s;
+}
+
+/* VH_OFFSET_STATS=1: how many pixels pass the depth test in the draws the title gives a polygon offset (its shadows), one
+ * line per frame, from occlusion queries read some frames later without waiting. A shadow that fights the ground for the
+ * same depth (VH-006) shows as a count that is low and jumps from frame to frame. */
+#define OFFSET_QUERIES 64
+typedef struct { ID3D11Query *q[OFFSET_QUERIES]; int n, closed; unsigned frame; } OffsetQueries;
+static OffsetQueries s_offq[6];
+static unsigned s_offq_open, s_offq_read, s_offq_frame;
+static int s_offset_stats = -1, s_offset_draw;
+
+/* The rasterizer state with the title's polygon offset (D3D ZBIAS) and face culling.
+ *
+ * Offset: Van Helsing lays its projected shadows over the ground with ZBIAS 2 (factor -0.5, units -2): without it shadow and
+ * ground land on the same depth and the shadow flickers and breaks into stripes (VH-006). D3D11's bias has the same formula,
+ * in units of this back end's 24-bit depth, so a 16-bit surface's units are rescaled; the slope is per real pixel here, `sc`
+ * times smaller than per console pixel.
+ *
+ * Culling: SET_CULL_FACE picks the side to drop and SET_FRONT_FACE the winding of a front face on screen (0x900 clockwise,
+ * 0x901 counter-clockwise), as D3D11 defines them. It needs strips whose triangles all wind the same way, so main.c turns
+ * RECOMP_STRIP_ALT_WINDING on.
+ *
+ * VH_NO_POLY_OFFSET=1 and VH_NO_CULL=1 ignore them (comparison). */
+static ID3D11RasterizerState *raster_state(const Nv2aRenderState *r, UINT sc)
+{
+    static int no_offset = -1, no_cull;
+    uint32_t key[6] = { 1, 0, 0, 0, 0, 0 };
+    float slope = 0;
+    ID3D11RasterizerState *s;
+    D3D11_RASTERIZER_DESC d;
+    if (no_offset < 0) {
+        no_offset = getenv("VH_NO_POLY_OFFSET") != NULL;
+        no_cull = getenv("VH_NO_CULL") != NULL;
+    }
+    if (!no_offset && r->poly_offset_enable) {
+        slope = vh_slope_bias(r->poly_offset_factor, sc);
+        key[1] = (uint32_t)vh_depth_bias(r->poly_offset_units, r->depth_max);
+        memcpy(&key[2], &slope, 4);
+    }
+    if (!no_cull && (key[3] = (uint32_t)vh_cull_side(r->cull_enable, r->cull_face)) != VH_CULL_NONE)
+        key[4] = (uint32_t)vh_front_is_ccw(r->front_face);
+    if (!key[1] && !key[2] && !key[3])
+        return s_rs;
+    if ((s = (ID3D11RasterizerState *)state_lookup(s_raster_cache, key)))
+        return s;
+    fprintf(stderr, "[D3D11] raster state: depth bias %d slope %g, cull %s (SET_CULL_FACE %X, SET_FRONT_FACE %X)\n",
+            (int)(int32_t)key[1], slope, key[3] == VH_CULL_NONE ? "none" : key[3] == VH_CULL_FRONT ? "front" : "back",
+            r->cull_face, r->front_face);
+    memset(&d, 0, sizeof d);
+    d.FillMode = D3D11_FILL_SOLID;
+    d.CullMode = key[3] == VH_CULL_NONE ? D3D11_CULL_NONE : key[3] == VH_CULL_FRONT ? D3D11_CULL_FRONT : D3D11_CULL_BACK;
+    d.FrontCounterClockwise = key[4] != 0;
+    d.DepthClipEnable = FALSE;
+    d.DepthBias = (INT)(int32_t)key[1];
+    d.SlopeScaledDepthBias = slope;
+    if (FAILED(ID3D11Device_CreateRasterizerState(s_dev, &d, &s)))
+        return s_rs;
+    state_store(s_raster_cache, key, s);
     return s;
 }
 
@@ -1489,9 +1564,192 @@ static void set_output_state(const Nv2aRenderState *r)
     ID3D11DeviceContext_OMSetBlendState(s_ctx, bs, bf, 0xFFFFFFFFu);
     ds = depth_state(r, s_bound_zt != NULL);
     ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, ds, r->stencil_ref & 0xFF);
+    ID3D11DeviceContext_RSSetState(s_ctx, raster_state(r, s_bound_rt ? s_bound_rt->sc : 1));
+    s_offset_draw = r->poly_offset_enable != 0;
+}
+
+/* Around one draw call: begin = 1 before it, 0 after. */
+static void offset_query(int begin)
+{
+    static const D3D11_QUERY_DESC desc = { D3D11_QUERY_OCCLUSION, 0 };
+    OffsetQueries *f = &s_offq[s_offq_open];
+    if (s_offset_stats <= 0 || !s_offset_draw || f->closed || f->n >= OFFSET_QUERIES) return;
+    if (!f->q[f->n] && FAILED(ID3D11Device_CreateQuery(s_dev, &desc, &f->q[f->n]))) {
+        s_offset_stats = 0;
+        return;
+    }
+    if (begin)
+        ID3D11DeviceContext_Begin(s_ctx, (ID3D11Asynchronous *)f->q[f->n]);
+    else
+        ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)f->q[f->n++]);
+}
+
+static void offset_stats_frame(void)
+{
+    OffsetQueries *f = &s_offq[s_offq_open];
+    if (s_offset_stats < 0) s_offset_stats = getenv("VH_OFFSET_STATS") != NULL;
+    if (!s_offset_stats) return;
+    s_offq_frame++;
+    if (!f->closed) {
+        f->closed = 1;
+        f->frame = s_offq_frame;
+        s_offq_open = (s_offq_open + 1) % 6;
+    }
+    while ((f = &s_offq[s_offq_read])->closed) {
+        UINT64 sum = 0, px;
+        int i;
+        for (i = 0; i < f->n; i++) {
+            if (ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)f->q[i], &px, sizeof px, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+                return;
+            sum += px;
+        }
+        if (f->n)
+            fprintf(stderr, "[OFFSET] frame %u: %d draws, %llu pixels\n", f->frame, f->n, (unsigned long long)sum);
+        f->n = f->closed = 0;
+        s_offq_read = (s_offq_read + 1) % 6;
+    }
 }
 
 static unsigned long long s_stat_rc_draws;
+
+/* ---- one pixel shader per combiner setup (VH-012) ----
+ *
+ * rc_ps interprets the register combiners: an indexed register file, a loop and a switch per input, for every pixel, plus a
+ * `discard` that keeps the GPU from rejecting hidden pixels early. At 1x that is nothing; at 4x (16 times the pixels) the
+ * skeleton fight ran at 24-32 fps waiting for the GPU. The same HLSL with the setup as constants folds to the few
+ * instructions the title asked for. Shaders compile on a worker thread and the generic one draws until each is ready, so a new
+ * setup costs no hitch. Lookup is O(1) per draw (hash table, plus the previous draw's key). VH_PS_GENERIC=1: only rc_ps. */
+typedef struct {
+    uint32_t cicw[8], aicw[8], cocw[8], aocw[8];
+    uint32_t final0, final1, control, stage_program, clip_plane_mode, alpha_func, tex_flags, used;
+} SpecKey;
+typedef struct { SpecKey key; volatile LONG state; ID3D11PixelShader *ps; } SpecPs;   /* state: 0 building, 1 ready, -2 failed */
+#define SPEC_MAX 1024                           /* a power of two; full: the generic shader */
+static SpecPs s_spec[SPEC_MAX];
+static int s_spec_queue[SPEC_MAX], s_spec_qn, s_spec_count;
+static CRITICAL_SECTION s_spec_lock;
+static CONDITION_VARIABLE s_spec_cv;
+static volatile LONG s_spec_built, s_spec_failed;
+static unsigned long long s_stat_spec_draws;
+
+/* The parts of the setup that change the code, unused ones zeroed so equivalent setups share a shader. */
+static void spec_key(SpecKey *q, const RcConsts *k)
+{
+    uint32_t n = k->control & 255, i;
+    memset(q, 0, sizeof *q);
+    if (n > 8) n = 8;
+    for (i = 0; i < n; i++) {
+        q->cicw[i] = k->cicw[i]; q->aicw[i] = k->aicw[i];
+        q->cocw[i] = k->cocw[i]; q->aocw[i] = k->aocw[i];
+    }
+    q->control = n | (k->control & 0x11100u);    /* stage count; mux on MSB, per-stage factor 0 / 1 */
+    q->final0 = k->final0; q->final1 = k->final1;
+    q->stage_program = k->stage_program & 0xFFFFFu;
+    q->alpha_func = k->alpha_func;
+    q->used = 1;
+    for (i = 0; i < 4; i++) {
+        uint32_t mode = (k->stage_program >> (i * 5)) & 31;
+        if (mode == 5) q->clip_plane_mode |= k->clip_plane_mode & (0xFu << (i * 4));
+        if (mode >= 1 && mode <= 3 && k->tex_scale[i][3] != 0) q->tex_flags |= 1u << i;
+        if (mode == 3 && k->tex_scale[i][2] != 0) q->tex_flags |= 16u << i;
+    }
+}
+
+static char *spec_source(const SpecKey *q)
+{
+    static const char *const name[4] = { "CICW", "AICW", "COCW", "AOCW" };
+    const uint32_t *arr[4] = { q->cicw, q->aicw, q->cocw, q->aocw };
+    size_t cap = strlen(k_rc_hlsl) + 2048, at;
+    char *src = (char *)malloc(cap);
+    int i;
+    if (!src) return NULL;
+    at = (size_t)snprintf(src, cap, "#define SPEC 1\n");
+    for (i = 0; i < 4; i++)
+        at += (size_t)snprintf(src + at, cap - at, "static const uint S_%s[8] = { %uu, %uu, %uu, %uu, %uu, %uu, %uu, %uu };\n"
+                               "#define K_%s(s) S_%s[s]\n", name[i], arr[i][0], arr[i][1], arr[i][2], arr[i][3], arr[i][4],
+                               arr[i][5], arr[i][6], arr[i][7], name[i], name[i]);
+    at += (size_t)snprintf(src + at, cap - at,
+                           "#define K_FIN0 %uu\n#define K_FIN1 %uu\n#define K_CTL %uu\n#define K_STG %uu\n#define K_CLIP %uu\n"
+                           "#define K_AFUNC %uu\n#define K_BOUND(st) (((%uu >> (st)) & 1) != 0)\n"
+                           "#define K_CUBE(st) (((%uu >> ((st) + 4)) & 1) != 0)\n#define K_LOOP [unroll]\n",
+                           q->final0, q->final1, q->control, q->stage_program, q->clip_plane_mode, q->alpha_func,
+                           q->tex_flags, q->tex_flags);
+    if (at >= cap || at + strlen(k_rc_hlsl) + 1 > cap) { free(src); return NULL; }
+    memcpy(src + at, k_rc_hlsl, strlen(k_rc_hlsl) + 1);
+    return src;
+}
+
+static DWORD WINAPI spec_worker(LPVOID p)
+{
+    (void)p;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (;;) {
+        SpecPs *g;
+        ID3DBlob *blob = NULL;
+        char *src;
+        EnterCriticalSection(&s_spec_lock);
+        while (!s_spec_qn)
+            SleepConditionVariableCS(&s_spec_cv, &s_spec_lock, INFINITE);
+        g = &s_spec[s_spec_queue[--s_spec_qn]];          /* the newest first: it is on screen now */
+        LeaveCriticalSection(&s_spec_lock);
+        src = spec_source(&g->key);
+        if (src && compile_src(src, "rc_ps", "ps_5_0", &blob)) {
+            ID3D11Device_CreatePixelShader(s_dev, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob), NULL, &g->ps);
+            ID3D10Blob_Release(blob);
+        }
+        free(src);
+        InterlockedIncrement(g->ps ? &s_spec_built : &s_spec_failed);
+        InterlockedExchange(&g->state, g->ps ? 1 : -2);
+    }
+    return 0;
+}
+
+/* The shader for this setup, or the generic one while it is being built. */
+static ID3D11PixelShader *spec_ps(const RcConsts *k)
+{
+    static int on = -1;
+    static SpecPs *last;
+    SpecKey q;
+    const uint32_t *w = (const uint32_t *)&q;
+    uint32_t h = 2166136261u, i;
+    SpecPs *g = NULL;
+
+    if (on < 0) {
+        on = getenv("VH_PS_GENERIC") == NULL;
+        if (on) {
+            HANDLE t;
+            InitializeCriticalSection(&s_spec_lock);
+            InitializeConditionVariable(&s_spec_cv);
+            t = CreateThread(NULL, 0, spec_worker, NULL, 0, NULL);
+            if (t) CloseHandle(t); else on = 0;
+        }
+    }
+    if (!on) return s_rc_ps;
+    spec_key(&q, k);
+    if (last && !memcmp(&last->key, &q, sizeof q)) {
+        g = last;
+    } else {
+        for (i = 0; i < sizeof q / 4; i++) h = (h ^ w[i]) * 16777619u;
+        h ^= h >> 15;
+        for (i = 0; i < SPEC_MAX; i++, h++) {
+            g = &s_spec[h & (SPEC_MAX - 1)];
+            if (!g->key.used || !memcmp(&g->key, &q, sizeof q)) break;
+        }
+        if (!g->key.used) {
+            if (s_spec_count >= SPEC_MAX - 1) return s_rc_ps;     /* keep one slot free: the probe above ends there */
+            s_spec_count++;
+            g->key = q;
+            EnterCriticalSection(&s_spec_lock);
+            s_spec_queue[s_spec_qn++] = (int)(g - s_spec);
+            LeaveCriticalSection(&s_spec_lock);
+            WakeConditionVariable(&s_spec_cv);
+        }
+        last = g;
+    }
+    if (g->state != 1) return s_rc_ps;
+    s_stat_spec_draws++;
+    return g->ps;
+}
 
 /* Combiner constants, textures, shaders and output state for one batch. */
 static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader *vs,
@@ -1559,7 +1817,7 @@ static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader 
 
     ID3D11DeviceContext_IASetInputLayout(s_ctx, layout);
     ID3D11DeviceContext_VSSetShader(s_ctx, vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(s_ctx, s_rc_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(s_ctx, spec_ps(&k), NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
     ID3D11DeviceContext_PSSetConstantBuffers(s_ctx, 0, 1, &s_rc_cb);
     ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 4, srv2);
@@ -1589,7 +1847,9 @@ static void draw_rc(const Nv2aSurface *s, const Nv2aBatch *b)
             return;
         offs[0] = o0; offs[1] = o1;
         ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 2, vbs, strides, offs);
+        offset_query(1);
         ID3D11DeviceContext_Draw(s_ctx, n, 0);
+        offset_query(0);
         done += n;
     }
     s_stat_rc_draws++;
@@ -1625,7 +1885,9 @@ static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
     ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 1, 1, &s_ffp_cb);
     ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_ffp_vb, &stride, &vo);
     ID3D11DeviceContext_IASetIndexBuffer(s_ctx, s_ffp_ib, DXGI_FORMAT_R32_UINT, io);
+    offset_query(1);
     ID3D11DeviceContext_DrawIndexed(s_ctx, f->nindices, 0, 0);
+    offset_query(0);
     s_stat_ffp_draws++;
 }
 
@@ -1791,7 +2053,9 @@ static void draw_vsh(const Nv2aSurface *s, const Nv2aBatch *b)
     ID3D11DeviceContext_VSSetConstantBuffers(s_ctx, 2, 1, &s_vsh_cb);
     ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_vsh_vb, &stride, &vo);
     ID3D11DeviceContext_IASetIndexBuffer(s_ctx, s_ffp_ib, DXGI_FORMAT_R32_UINT, io);
+    offset_query(1);
     ID3D11DeviceContext_DrawIndexed(s_ctx, v->nindices, 0, 0);
+    offset_query(0);
     s_stat_vsh_draws++;
 }
 
@@ -1864,7 +2128,9 @@ static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         if (o == ~0u)
             return;
         ID3D11DeviceContext_IASetVertexBuffers(s_ctx, 0, 1, &s_vb, &stride, &o);
+        offset_query(1);
         ID3D11DeviceContext_Draw(s_ctx, n, 0);
+        offset_query(0);
         done += n;
     }
 done_draw:
@@ -2045,6 +2311,59 @@ static void aspect_init(void)
     fprintf(stderr, "[D3D11] VH_ASPECT=%s\n", e);
 }
 
+/* VH_GPU_TIME=1: the GPU's time from the first command of a frame to its last (before Present), from timestamp queries in a
+ * ring read a few frames later without waiting. It includes any gap in which the GPU waited for this thread, so it is the
+ * GPU's cost only where the frame is GPU-bound. */
+typedef struct { ID3D11Query *span, *a, *b; int state; } GpuTimer;     /* 0 free, 1 open, 2 closed, result pending */
+static GpuTimer s_gt[6];
+static unsigned s_gt_open, s_gt_read, s_gpu_frames;
+static double s_gpu_ms;
+
+static void gpu_timer(int begin)
+{
+    static int on = -1;
+    GpuTimer *g;
+    if (on < 0) {
+        const char *e = getenv("VH_GPU_TIME");
+        D3D11_QUERY_DESC d = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, t = { D3D11_QUERY_TIMESTAMP, 0 };
+        int i;
+        on = e && *e == '1';
+        for (i = 0; on && i < 6; i++)
+            if (FAILED(ID3D11Device_CreateQuery(s_dev, &d, &s_gt[i].span)) || FAILED(ID3D11Device_CreateQuery(s_dev, &t, &s_gt[i].a))
+                || FAILED(ID3D11Device_CreateQuery(s_dev, &t, &s_gt[i].b)))
+                on = 0;
+    }
+    if (!on) return;
+    g = &s_gt[s_gt_open];
+    if (!begin) {
+        if (g->state != 1) return;
+        ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)g->b);
+        ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)g->span);
+        g->state = 2;
+        s_gt_open = (s_gt_open + 1) % 6;
+        return;
+    }
+    while (s_gt[s_gt_read].state == 2) {
+        GpuTimer *r = &s_gt[s_gt_read];
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 ta, tb;
+        if (ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)r->span, &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+            || ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)r->a, &ta, sizeof ta, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+            || ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)r->b, &tb, sizeof tb, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            break;
+        if (!dj.Disjoint && dj.Frequency && tb > ta) {
+            s_gpu_ms += (double)(tb - ta) * 1000.0 / (double)dj.Frequency;
+            s_gpu_frames++;
+        }
+        r->state = 0;
+        s_gt_read = (s_gt_read + 1) % 6;
+    }
+    if (g->state) return;                       /* every slot still in flight: this frame goes unmeasured */
+    ID3D11DeviceContext_Begin(s_ctx, (ID3D11Asynchronous *)g->span);
+    ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)g->a);
+    g->state = 1;
+}
+
 static void present_frame(const Target *t)
 {
     static const float black[4] = { 0, 0, 0, 1 };
@@ -2076,9 +2395,12 @@ static void present_frame(const Target *t)
     }
     blit(t->srv, s_bb_rtv, ((float)cw - w) * 0.5f, ((float)ch - h) * 0.5f, w, h, 1);
     /* Host call duration, not GPU execution time or a count of displayed frames. */
+    gpu_timer(0);
+    offset_stats_frame();
     start = qpc();
     IDXGISwapChain1_Present(s_chain, s_vsync, 0);
     s_t_dxgi_present += qpc() - start;
+    gpu_timer(1);
     ++s_dxgi_present_calls;
 }
 
@@ -2198,19 +2520,24 @@ static void be_flip(void)
         ms = 1000.0 / (double)f.QuadPart / nf;
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
                 " | rc %llu ffp %llu vsh %llu (progs %ld, failed %ld) | offscreen-last flips %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f | readback %.2f present %.2f busy flips %u"
-                " | dxgi present %.2f calls %u\n",
+                " | dxgi present %.2f calls %u"
+                " | ps spec %llu (built %ld, failed %ld) | gpu %.2f ms in %u frames\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
                 (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_vsh_draws,
                 (long)s_vsh_built, (long)s_vsh_failed, s_stat_offscreen_flips, s_stat_tex_new, s_stat_tex_changed,
                 s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms,
                 s_t_readback * ms, s_t_present * ms, s_rb_busy_flips,
-                s_t_dxgi_present * ms, s_dxgi_present_calls);
+                s_t_dxgi_present * ms, s_dxgi_present_calls,
+                s_stat_spec_draws, (long)s_spec_built, (long)s_spec_failed,
+                s_gpu_frames ? s_gpu_ms / s_gpu_frames : 0.0, s_gpu_frames);
         s_stat_ffp_draws = s_stat_vsh_draws = s_stat_offscreen_flips = s_stat_tex_new = s_stat_tex_changed = 0;
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
         s_t_readback = s_t_present = 0;
         s_t_dxgi_present = 0;
         s_dxgi_present_calls = 0;
+        s_stat_spec_draws = 0;
+        s_gpu_ms = 0; s_gpu_frames = 0;
         s_rb_busy_flips = 0;
         s_stat_rc_draws = 0;
         hitch_reset_snapshots();
