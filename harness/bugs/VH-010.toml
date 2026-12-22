@@ -29,6 +29,10 @@ pixels that change by more than 10/255, all 871 at 60 s and 921 of 923 at 64 s (
 whole in both and only slightly apart in his idle pose, or to a thin lit strip at the edge of the right-hand wall, which culling removes.
 At 4x the strip is in 22121102-fightA (the day's three renderer changes off) and gone in 22121336-fightB. Only this view was compared with
 a single switch; other scenes were not.
+The Armory, the shop that opens right after the boss, has dark names too, and that is the title's own rule: a name goes to about half
+brightness when the glyphs do not cover its price. Shown in 22171447-boss2 by changing only the glyph count in guest RAM (0x0023EE88). With 152 all
+six names are dark (peak 61/255, 102 for the selected one). With 900 the items at 500, 500 and 800 rise to 122 and the ones at 1000, 1000
+and 1500 stay dark. With 5000 all are bright. The count was then put back to 152. The console's own level was not compared.
 """
 
 [[history]]

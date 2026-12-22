@@ -13,8 +13,7 @@ Not reproduced in the lab (logs/lab/20261222, runs selold = 0.1.4 test package a
 active weapon's oval turns light blue and the other one goes dim, and the inventory list draws the selected name brighter (about
 212/207/206 against 125/112/108). The report is about v0.1.3. Needs the reporter's screenshot, or a reference from the console, before
 any change.
-Lead, not checked: the executor counted 430 distinct GPU methods it does not decode in 22122859-sel7 and logs only the ten most frequent.
-Across the day's logs those are the model-view matrix and lighting registers, which it reads from its register file, no-ops, and
-SET_CONTROL0 at one constant value. The rest needs a run with RECOMP_PB_UNHANDLED_ALL=1. Point and line primitives are neither drawn nor
-counted, so no log tells whether the title uses them for the highlight.
+Lead checked: 22165607-unh (same build, RECOMP_PB_UNHANDLED_ALL=1) lists the 430 GPU methods the executor does not decode and traces two
+frames, one of them with White held. Both frames are made of triangles and strips only, so the switch loses no points or lines there. None of
+the undecoded methods has been tied to the highlight.
 """

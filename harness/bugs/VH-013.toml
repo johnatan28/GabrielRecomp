@@ -13,6 +13,8 @@ Place identified, not reproduced: the first playable room, M00/ND_R02 (New Game,
 chandelier (ND_CHANDELIER) and the script zones grapple_zone_straight and grapple_zone_swing ("Hold Aim, then press the Check button to
 grapple and swing to the other side"). Not reproduced: lab run 22130455-live1 (build 002d4feb95cb857d, 1x, 545 s, driven live) climbed to the gallery, fired the grapple at the
 chandelier twice (hold RT, then B), swung, and jumped off twice, landing on the ground floor both times. 60 fps throughout, no hitch over
-120 ms in play, no crash or bug check, clean exit. NOT covered: landing on the far gallery and the "hyderafters" cutscene it starts. The
-report is about v0.1.3; its log is still needed.
+120 ms in play, no crash or bug check, clean exit. Second run, 22171017-lustre (same build, 2x, 227 s): jumped at the far end of the swing, landed on the far gallery and walked on into the
+"hyderafters" cutscene. No hang, no crash, exit 0. The one pause over 120 ms between the climb and that cutscene took 216 ms, with
+nothing drawn, right after the game opened SaveData0 and UserData.sdb for the checkpoint save (the pauses VH-008 describes). Whether that is
+the stutter in the report is not known. The report is about v0.1.3; its log is still needed.
 """

@@ -23,6 +23,11 @@ hypothesis = "HYPOTHESIS consistent with the evidence: the same corruption as VH
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
 repro_gap = "Same gap as VH-002: the crash happened ~20 s after the boss died; continue-save never gets there."
+evidence_2026_12_22 = """
+Same two lab runs as VH-002, 22165759-boss1 and 22171447-boss2: Hyde beaten both times, then about 8 and 16 more minutes, well past the 20 s of
+the report. No [CRASH], no KeBugCheck and no wild ICALL in either log (vh.py triage); both closed cleanly, exit 0.
+Still fix-unverified for the same reason as VH-002: no control run of the old build.
+"""
 
 [[detector]]
 id = "no_crash"
