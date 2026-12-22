@@ -48,6 +48,9 @@ The vblank clock: on a busy PC its two threads woke late at normal priority. REC
 time-critical. With the level changed every 10 s inside one run (22173712-prio, 10 windows each), the longest gap between vblanks was 24.8 ms at
 normal and 17.6 ms at 15, late acks 15 and 0. Swapped every 2 s in roofA and roofB: 305 long frames at normal, 261 at 15, nearly all in the slow
 spells. Too close to claim fewer lost frames under heavy load.
+Same route at 2x, 3x and 4x with the PC idle (22183957-f2x, 22183345-f3x, 22184604-f4x, build 77a6b1b8fecdf165): Hyde fight, roof, the whole
+train (77 s) and 42 s of mission 1 ran at 59.0-60.0 fps in every 10 s window. Frames over 34 ms: 3 at 2x, 7 at 3x, 2 at 4x in about 255 s; the
+longest is one frame of 233 ms in the train, at all three scales, so it is not the renderer. Exit 0, no crash or wild ICALL.
 """
 
 [[history]]

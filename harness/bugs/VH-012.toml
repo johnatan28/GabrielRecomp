@@ -21,6 +21,9 @@ shader on a worker thread (16-odd per scene; the generic one is used until it is
 scripted fight, logs/lab/20261222: old path lows of 43.2 and 44.2 fps with GPU 22 ms (runs 22121102-fightA, 22122249-fightD);
 new path 57.0-60.0 fps with GPU at most 15.5 ms (22121336-fightB, 22122041-fightC). At 6x, unthrottled windows went from 73-74 to
 101-109 fps. The input is scripted, not the player's own fight.
+Same route at 2x, 3x and 4x with the PC idle (22183957-f2x, 22183345-f3x, 22184604-f4x, build 77a6b1b8fecdf165): Hyde fight, roof, the whole
+train (77 s) and 42 s of mission 1 ran at 59.0-60.0 fps in every 10 s window. Frames over 34 ms: 3 at 2x, 7 at 3x, 2 at 4x in about 255 s; the
+longest is one frame of 233 ms in the train, at all three scales, so it is not the renderer. Exit 0, no crash or wild ICALL.
 """
 
 [[history]]
