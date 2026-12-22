@@ -75,6 +75,10 @@ class Negative(unittest.TestCase):
         self.assertEqual(state(S.healthy() + S.OPEN_LOOP,
                                {"id": "max_opens_per_file", "value": 400, "ignore": ["xmu0_6"]}), "PASS")
 
+    def test_known_unimpl_sites_of_the_eu_au_executable_pass(self):
+        eu = [l.replace("0x00207A68", "0x00207DE8").replace("0x00207A79", "0x00207DF9") for l in S.healthy()]
+        self.assertEqual(state(eu, {"id": "unimpl_known"}), "PASS")
+
     def test_unknown_unimpl_fails(self):
         self.assertEqual(state(S.healthy() + S.UNKNOWN_UNIMPL, {"id": "unimpl_known"}), "FAIL")
 

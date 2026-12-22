@@ -19,8 +19,9 @@ from .logparse import stalls
 
 PASS, FAIL, WARN, BLOCKED, NOT_REACHED = "PASS", "FAIL", "WARN", "BLOCKED", "NOT_REACHED"
 
-# Benign, known untranslated sites in XDK init (cli/sti around 0x207A68; see context/00-project-context.md).
-DEFAULT_KNOWN_UNIMPL = ["cli@00207A68", "sti@00207A79"]
+# Benign, known untranslated sites: the cli/sti pair of one USB driver routine (XBE section XPP), which reads the OHCI frame number and the
+# APU sample counter with interrupts off (see context/00-project-context.md). The same 275 bytes sit 0x380 further on in the EU/AU executable.
+DEFAULT_KNOWN_UNIMPL = ["cli@00207A68", "sti@00207A79", "cli@00207DE8", "sti@00207DF9"]
 # Failed opens a fresh save profile always produces (title looks for state that does not exist yet).
 DEFAULT_KNOWN_FAILED_OPEN = ["contentmeta.xbx", "statcarry.dat", "savemeta.xbx", "userdata.sdb"]
 
