@@ -1,0 +1,10 @@
+id = "VH-013"
+title = "Possible stall or crash when jumping to the chandelier in act one"
+status = "open"
+area = "kernel"
+reported = "2026-12-17"
+reported_by = "RecompLauncher player reports (public)"
+needs_human = true
+symptom = "RecompLauncher v0.1.3 report: the game hangs or stutters when the player tries to jump onto the chandelier in the first act. Public text does not differentiate a freeze, crash, or temporary stall."
+repro_scenario = ""
+repro_gap = "Get the attached log and match exact checkpoint and jump input. Do not assign this to the Hyde fight crash (VH-003) without a matching crash signature."

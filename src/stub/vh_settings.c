@@ -4,12 +4,13 @@
 #include <string.h>
 #include "vh_settings.h"
 
-static const char *const aspect_key[VH_ASPECT_COUNT] = { "fit", "blur", "zoom", "stretch" };
+static const char *const aspect_key[VH_ASPECT_COUNT] = { "fit", "blur", "zoom", "stretch", "native" };
 static const wchar_t *const aspect_label[VH_ASPECT_COUNT] = {
     L"Black bars (original)",
     L"Blurred sides",
     L"Zoom to fill (crops top and bottom)",
     L"Stretch",
+    L"Native 16:9 (experimental)",
 };
 static const int scale_value[] = { 1, 2, 3, 4 };
 static const wchar_t *const scale_label[] = {

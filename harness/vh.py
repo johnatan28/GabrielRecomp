@@ -337,7 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--seed", default="logs/save_backup_postboss", help="repo folder with a save to COPY (default: postboss)")
     pl.add_argument("--save-as", help="name of the save kept afterwards (save_backup_...)")
     pl.add_argument("--profile", default="dev")
-    pl.add_argument("--aspect", choices=("fit", "stretch", "zoom", "blur"), help="how the 4:3 picture fills a wide window (VH_ASPECT): fit=black bars (default), blur=blurred sides, zoom=crop top/bottom, stretch=widen")
+    pl.add_argument("--aspect", choices=("fit", "stretch", "zoom", "blur", "native"), help="VH_ASPECT: fit=black bars (default), blur=blurred sides, zoom=crop top/bottom, stretch=widen, native=experimental title 16:9")
     pl.add_argument("--res", help="internal render resolution: 480p 720p 1080p 1440p 4k (VH_RES; whole scales of 480 lines, max 6x)")
     pl.add_argument("--set", action="append", metavar="NAME=VALUE", help="extra RECOMP_/VH_/XBOX_ variable (repeatable)")
     pl.set_defaults(fn=cmd_play)

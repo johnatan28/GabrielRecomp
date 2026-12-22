@@ -82,7 +82,7 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; gameplay ~58 fps (60 Hz vsync) at 1× and 2× (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music ⬜), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
-| 🏰 | **7** | Playable start-to-finish + extras: widescreen ✅, resolution scaling ✅, high FPS ⬜ (options; the original is the default) | 🟡 In progress |
+| 🏰 | **7** | Playable start-to-finish + extras: native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1, v0.1.2 and v0.1.3 ✅, RecompLauncher listing ✅ | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
@@ -196,6 +196,8 @@ build\Release\GabrielRecomp.exe
 |---|---|
 | `VH_SCALE=2` | internal resolution ×2 (1–4; 1 = original 640×480) |
 | `VH_VSYNC=1` | present with vsync |
+| `VH_ASPECT=native` | experimental title-native 16:9 with the D3D11 presenter; also available in the options window. Original 4:3 remains the default. Gameplay, HUD and movies still need visual validation. |
+| `VH_READBACK=nonblocking` | experimental: keep the last completed guest framebuffer instead of blocking on a busy staging copy; default readback is unchanged. The ten-second stats report readback and presentation times separately. |
 | `VH_PRESENT=toolkit` | let the toolkit window present instead of the renderer's swap chain |
 | `VH_RENDERER=cpu` | toolkit CPU rasteriser instead of Direct3D 11 (slow, for comparison) |
 | `VH_NO_RC=1` | skip the register combiners (stage 0 × diffuse), for comparison |

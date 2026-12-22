@@ -43,6 +43,7 @@
 #include <xbox/xboxrecomp.h>
 #include <shellapi.h>
 #include "vh_launch.h"
+#include "vh_widescreen.h"
 
 /* Defined by the generated recomp_dispatch.c. */
 int recomp_dispatch_init(void);
@@ -81,6 +82,35 @@ extern RECOMP_TLS int g_fp_cmp;
 extern RECOMP_TLS RecompXmm g_xmm0, g_xmm1, g_xmm2, g_xmm3;
 extern RECOMP_TLS RecompXmm g_xmm4, g_xmm5, g_xmm6, g_xmm7;
 extern ptrdiff_t g_xbox_mem_offset;
+static const VhWideLayout *s_wide;
+
+int vh_native_widescreen_active(void)
+{
+    return s_wide && vh_wide_active(xbox_GetMemoryBase(), s_wide);
+}
+
+static void vh_enable_native_widescreen(void)
+{
+    const char *aspect = getenv("VH_ASPECT"), *renderer = getenv("VH_RENDERER"),
+               *present = getenv("VH_PRESENT");
+    uint8_t *guest;
+    const VhWideLayout *layout;
+    if (!aspect || _stricmp(aspect, "native")) return;
+    if ((renderer && !strcmp(renderer, "cpu")) || (present && !strcmp(present, "toolkit")) ||
+        getenv("VH_NULL_BACKEND")) {
+        fprintf(stderr, "[LAUNCH] Native widescreen requires the D3D11 presenter; leaving original aspect\n");
+        return;
+    }
+    guest = xbox_GetMemoryBase();
+    /* Only known static image pages are inspected, prior to guest execution. */
+    layout = vh_wide_identify(guest, 0x240000u);
+    if (vh_wide_apply(guest, 0x240000u, layout)) {
+        s_wide = layout;
+        fprintf(stderr, "[LAUNCH] Native 16:9 enabled (experimental)\n");
+    } else {
+        fprintf(stderr, "[LAUNCH] Native 16:9 layout not verified; leaving original aspect\n");
+    }
+}
 
 /* ── XBE Constants ─────────────────────────────────────────── */
 
@@ -792,6 +822,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
+    vh_enable_native_widescreen();
 
     /* Bring up the emulated APU.
      *

@@ -71,6 +71,36 @@ class LogParse(unittest.TestCase):
         self.assertEqual(runs, [{"from_s": 10.0, "to_s": 30.0, "min_fps": 10.0},
                                 {"from_s": 40.0, "to_s": 50.0, "min_fps": 8.0}])
 
+    def test_fps_readback_and_present_breakdown(self):
+        from vhlib import report
+        old = "[D3D11] 30.5 fps, 5 draws, 10 tris, 1 clears in 10.0 s | per frame ms: draw 1.02 (tex 0.20) clear 0.02 sync 17.20"
+        new = old + " | readback 13.25 present 2.10 busy flips 7"
+        facts = parse([new.replace("30.5 fps", "40.0 fps"), new])
+        a, b = parse([old, new])["fps_samples"]
+        self.assertEqual((a["sync_ms"], a["readback_ms"], a["present_ms"], a["busy_flips"]), (17.20, None, None, None))
+        self.assertEqual((b["sync_ms"], b["readback_ms"], b["present_ms"], b["busy_flips"]), (17.20, 13.25, 2.10, 7))
+        self.assertTrue(any("30.5 FPS" in line and "readback 13.25" in line for line in report.findings(facts)))
+
+    def test_fps_distinguishes_dxgi_call_time_from_total_presentation(self):
+        from vhlib import report
+        prior = ("[D3D11] 24.0 fps, 5 draws, 10 tris, 1 clears in 10.0 s"
+                 " | per frame ms: draw 1.02 (tex 0.20) clear 0.02 sync 26.08"
+                 " | readback 0.04 present 26.03 busy flips 180")
+        measured = prior + " | dxgi present 25.50 calls 240"
+        no_call = prior + " | dxgi present 0.00 calls 0"
+        for line, expected in ((prior, (None, None)), (measured, (25.50, 240)),
+                               (no_call, (0.0, 0)), (prior + " | dxgi present 0.00 calls 240", (0.0, 240))):
+            with self.subTest(expected=expected):
+                facts = parse([line])
+                row = facts["fps_samples"][0]
+                self.assertEqual((row["present_ms"], row["dxgi_present_ms"], row["dxgi_present_calls"]),
+                                 (26.03, *expected))
+                summary = "\n".join(report.findings(facts))
+                if expected[1]:
+                    self.assertIn(f"DXGI Present {expected[0]:.2f} ms/flip ({expected[1]} calls)", summary)
+                else:
+                    self.assertNotIn("DXGI Present", summary)
+
     def test_underruns(self):
         f = parse(S.UNDERRUN)
         self.assertEqual(f["underruns"]["sdl2"], 3)

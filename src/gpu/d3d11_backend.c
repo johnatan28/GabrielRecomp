@@ -62,8 +62,11 @@
 #include <math.h>
 
 #include "nv2a_backend.h"
+#include "vh_readback_policy.h"
+#include "../vh_widescreen.h"
 
 extern ptrdiff_t g_xbox_mem_offset;
+extern int vh_native_widescreen_active(void);
 #define GUEST(va) ((uint8_t *)((uintptr_t)g_xbox_mem_offset + (uintptr_t)(va)))
 
 /* ── device ──────────────────────────────────────────────────────────── */
@@ -778,23 +781,28 @@ typedef struct {
 } Readback;
 
 static Readback s_rb[2];
-static int      s_rb_next;
+static unsigned s_rb_next, s_rb_busy_flips;
 static unsigned s_target_gen;
 
-static void readback_complete(Readback *r)
+/* Zero means the same staging copy is still in flight and must be retried. */
+static int readback_complete(Readback *r, UINT flags)
 {
     D3D11_MAPPED_SUBRESOURCE m;
+    HRESULT hr;
     Target *t = NULL;
     uint32_t x, y;
     int i;
-    if (!r->pending) return;
-    r->pending = 0;
+    if (!r->pending) return 1;
     for (i = 0; i < MAX_TARGETS; i++)
         if (s_rt[i].tex && s_rt[i].gen == r->gen) { t = &s_rt[i]; break; }
-    if (!t || t->w != r->w || t->h != r->h)
-        return;
-    if (FAILED(ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)r->staging, 0, D3D11_MAP_READ, 0, &m)))
-        return;
+    if (!t || t->w != r->w || t->h != r->h) {
+        r->pending = 0;
+        return 1;
+    }
+    hr = ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)r->staging, 0, D3D11_MAP_READ, flags, &m);
+    if (flags && hr == DXGI_ERROR_WAS_STILL_DRAWING) return 0;
+    r->pending = 0;
+    if (FAILED(hr)) return 1;
     for (y = 0; y < t->h; y++) {
         const uint8_t *src = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
         uint8_t *dst = GUEST(t->va + y * t->pitch);
@@ -811,12 +819,13 @@ static void readback_complete(Readback *r)
     }
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)r->staging, 0);
     t->guest_hash = sparse_hash(t->va, surface_bytes(t));
+    return 1;
 }
 
 static void readback_enqueue(Readback *r, Target *t)
 {
     if (r->pending)
-        readback_complete(r);
+        readback_complete(r, 0);
     if (!r->staging || r->w != t->w || r->h != t->h) {
         D3D11_TEXTURE2D_DESC d;
         if (r->staging) ID3D11Texture2D_Release(r->staging);
@@ -843,15 +852,31 @@ static void readback_enqueue(Readback *r, Target *t)
 
 /* sync: the frame is in guest memory when this returns (the toolkit window
  * presents from there). async: the previous flip's frame is. */
-static void target_readback(Target *t, int sync)
+static int readback_try(void *opaque, unsigned slot)
+{
+    (void)opaque;
+    return readback_complete(&s_rb[slot], D3D11_MAP_FLAG_DO_NOT_WAIT);
+}
+
+static void readback_queue(void *opaque, unsigned slot)
+{
+    readback_enqueue(&s_rb[slot], opaque);
+}
+
+static void target_readback(Target *t, int mode)
 {
     if (!t || !t->tex) return;
-    if (sync) {
+    if (mode == 2) {
         readback_enqueue(&s_rb[0], t);
-        readback_complete(&s_rb[0]);
+        readback_complete(&s_rb[0], 0);
         return;
     }
-    readback_complete(&s_rb[s_rb_next ^ 1]);
+    if (mode == 3) {
+        if (!vh_readback_step(&s_rb_next, readback_try, readback_queue, t))
+            ++s_rb_busy_flips;
+        return;
+    }
+    readback_complete(&s_rb[s_rb_next ^ 1], 0);
     readback_enqueue(&s_rb[s_rb_next], t);
     s_rb_next ^= 1;
 }
@@ -1410,7 +1435,9 @@ static unsigned long long s_stat_draws, s_stat_tris, s_stat_clears, s_stat_flips
 /* Host time spent inside the back end (QPC ticks), reported with the fps line:
  * draw (incl. texture decode/upload), present_sync (readback), and the gap
  * between back-end calls (executor decode/transform + waiting for the guest). */
-static LONGLONG s_t_draw, s_t_tex, s_t_sync, s_t_clear;
+static LONGLONG s_t_draw, s_t_tex, s_t_sync, s_t_clear, s_t_readback, s_t_present;
+static LONGLONG s_t_dxgi_present;
+static unsigned s_dxgi_present_calls;
 static LONGLONG qpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 
 static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
@@ -2002,7 +2029,7 @@ static int present_dump(const Target *t)
  *   stretch fills the window, the picture is widened (circles become ovals)
  *   zoom    fills the window keeping proportions, cropping the top and bottom
  *   blur    4:3 in the middle, a blurred copy of the frame behind it where the bars were
- * The game has no 16:9 path: RECOMP_VIDEO_WIDESCREEN=1 changes nothing it draws (measured). */
+ *   native  fit an anamorphic frame to 16:9 once the title's native camera mode is active */
 enum { ASPECT_FIT, ASPECT_STRETCH, ASPECT_ZOOM, ASPECT_BLUR };
 static int s_aspect = -1;
 static Native s_bg1, s_bg2, s_bg3;
@@ -2022,7 +2049,8 @@ static void present_frame(const Target *t)
 {
     static const float black[4] = { 0, 0, 0, 1 };
     UINT cw, ch;
-    float sx, sy, k, w, h;
+    float w, h;
+    LONGLONG start;
 
     client_size(&cw, &ch);
     if (!cw || !ch) return;                     /* minimised */
@@ -2037,12 +2065,7 @@ static void present_frame(const Target *t)
     }
     ID3D11DeviceContext_ClearRenderTargetView(s_ctx, s_bb_rtv, black);
     if (s_aspect < 0) aspect_init();
-    /* 4:3, the console's output, letterboxed into the client area (unless VH_ASPECT says otherwise). */
-    sx = (float)cw / 4.0f;
-    sy = (float)ch / 3.0f;
-    k = sx < sy ? sx : sy;
-    if (s_aspect == ASPECT_ZOOM) k = sx > sy ? sx : sy;
-    w = 4.0f * k; h = 3.0f * k;
+    vh_wide_fit((float)cw, (float)ch, vh_native_widescreen_active(), s_aspect == ASPECT_ZOOM, &w, &h);
     if (s_aspect == ASPECT_STRETCH) { w = (float)cw; h = (float)ch; }
     if (s_aspect == ASPECT_BLUR && (float)cw * 3.0f > (float)ch * 4.0f + 1.0f
         && native_get(&s_bg1, 320, 240) && native_get(&s_bg2, 80, 60) && native_get(&s_bg3, 20, 15)) {
@@ -2052,13 +2075,17 @@ static void present_frame(const Target *t)
         blit(s_bg3.srv, s_bb_rtv, 0, 0, (float)cw, (float)ch, 1);
     }
     blit(t->srv, s_bb_rtv, ((float)cw - w) * 0.5f, ((float)ch - h) * 0.5f, w, h, 1);
+    /* Host call duration, not GPU execution time or a count of displayed frames. */
+    start = qpc();
     IDXGISwapChain1_Present(s_chain, s_vsync, 0);
+    s_t_dxgi_present += qpc() - start;
+    ++s_dxgi_present_calls;
 }
 
 static void be_present_sync(void)
 {
-    static int rb_mode = -1;            /* 0 none, 1 async, 2 sync */
-    LONGLONG t0 = qpc();
+    static int rb_mode = -1;            /* 0 none, 1 async, 2 sync, 3 experimental nonblocking */
+    LONGLONG t0 = qpc(), section;
     int own, mode;
     Target *t = s_last_screen ? s_last_screen : s_last_drawn;
     if (s_last_screen && s_last_drawn && s_last_screen != s_last_drawn)
@@ -2068,16 +2095,27 @@ static void be_present_sync(void)
     if (rb_mode < 0) {
         const char *e = getenv("VH_READBACK");
         rb_mode = getenv("VH_NO_READBACK") ? 0 : (e && !strcmp(e, "sync")) ? 2 : 1;
+        if (rb_mode == 1 && e && !strcmp(e, "nonblocking")) rb_mode = 3;
     }
     own = presenter_ready();
     mode = rb_mode;
-    if (!own && mode == 1)
+    if (!own && mode == 3) {
+        /* Discard old copies before the toolkit displays current guest memory. */
+        s_rb[0].pending = s_rb[1].pending = 0;
+        s_rb_next = 0;
+    }
+    if (!own && (mode == 1 || mode == 3))
         mode = 2;                       /* the toolkit window shows guest memory now */
-    if (mode)
-        target_readback(t, mode == 2);
+    if (mode) {
+        section = qpc();
+        target_readback(t, mode);
+        s_t_readback += qpc() - section;
+    }
     if (own) {
         present_dump(t);
+        section = qpc();
         present_frame(t);
+        s_t_present += qpc() - section;
     }
     s_f_small_draws = s_f_rtt_small = s_f_rtt_feedback = s_f_evicted_tex = s_f_small_new = s_f_small_reup = 0;
     s_t_sync += qpc() - t0;
@@ -2159,14 +2197,21 @@ static void be_flip(void)
         QueryPerformanceFrequency(&f);
         ms = 1000.0 / (double)f.QuadPart / nf;
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
-                " | rc %llu ffp %llu vsh %llu (progs %ld, failed %ld) | offscreen-last flips %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f\n",
+                " | rc %llu ffp %llu vsh %llu (progs %ld, failed %ld) | offscreen-last flips %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f | readback %.2f present %.2f busy flips %u"
+                " | dxgi present %.2f calls %u\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
                 (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_vsh_draws,
                 (long)s_vsh_built, (long)s_vsh_failed, s_stat_offscreen_flips, s_stat_tex_new, s_stat_tex_changed,
-                s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms);
+                s_t_draw * ms, s_t_tex * ms, s_t_clear * ms, s_t_sync * ms,
+                s_t_readback * ms, s_t_present * ms, s_rb_busy_flips,
+                s_t_dxgi_present * ms, s_dxgi_present_calls);
         s_stat_ffp_draws = s_stat_vsh_draws = s_stat_offscreen_flips = s_stat_tex_new = s_stat_tex_changed = 0;
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
+        s_t_readback = s_t_present = 0;
+        s_t_dxgi_present = 0;
+        s_dxgi_present_calls = 0;
+        s_rb_busy_flips = 0;
         s_stat_rc_draws = 0;
         hitch_reset_snapshots();
         t0 = now;

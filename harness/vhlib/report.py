@@ -39,6 +39,18 @@ def findings(facts: dict) -> list[str]:
     fs = facts.get("fps_samples") or []
     for s in stalls(fs, 20)[:3]:
         out.append(f"fps under 20 from {s['from_s']}s to {s['to_s']}s (min {s['min_fps']})")
+    if fs:
+        slow = min(fs, key=lambda row: row["fps"])
+        if slow["fps"] < 55 and slow.get("sync_ms") is not None:
+            stat = (f"slowest sampled window: {slow['fps']:.1f} FPS (line {slow['line']}), "
+                    f"sync {slow['sync_ms']:.2f} ms/flip")
+            if slow.get("readback_ms") is not None:
+                stat += (f"; readback {slow['readback_ms']:.2f}, present {slow['present_ms']:.2f} ms/flip, "
+                         f"{slow['busy_flips']} busy flip(s)")
+            if slow.get("dxgi_present_calls") and slow.get("dxgi_present_ms") is not None:
+                stat += (f"; DXGI Present {slow['dxgi_present_ms']:.2f} ms/flip "
+                         f"({slow['dxgi_present_calls']} calls)")
+            out.append(stat)
     hs = facts.get("hitches") or []
     if hs:
         out_n = sum(1 for h in hs if h["outside_ms"] > 0.7 * h["dt_ms"])

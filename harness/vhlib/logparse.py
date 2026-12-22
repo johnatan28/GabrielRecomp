@@ -17,6 +17,10 @@ from pathlib import Path
 RE_FPS = re.compile(r"\[D3D11\] ([\d.]+) fps, (\d+) draws, (\d+) tris, (\d+) clears in ([\d.]+) s")
 RE_FPS_EXTRA_OFFSCR = re.compile(r"offscreen-last flips (\d+)")
 RE_FPS_VSH_FAILED = re.compile(r"vsh \d+ \(progs \d+, failed (\d+)\)")
+RE_FPS_SYNC = re.compile(
+    r"\bclear \d+\.\d+ sync (\d+\.\d+)"
+    r"(?: \| readback (\d+\.\d+) present (\d+\.\d+) busy flips (\d+)"
+    r"(?: \| dxgi present (\d+\.\d+) calls (\d+))?)?$")
 RE_CRASH = re.compile(r"^\[CRASH\] (.*)")
 RE_BUGCHECK = re.compile(r"\*\*\* KeBugCheck(Ex)?: code=0x([0-9A-Fa-f]+)")
 RE_BUGCHECK_EXIT = re.compile(r"^\[EXIT\] KeBugCheck(Ex)? 0x([0-9A-Fa-f]+)")
@@ -110,11 +114,18 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
             t_cum += win
             o = RE_FPS_EXTRA_OFFSCR.search(line)
             v = RE_FPS_VSH_FAILED.search(line)
+            s = RE_FPS_SYNC.search(line)
             f["fps_samples"].append({
                 "line": n, "t_end_s": round(t_cum, 1), "fps": float(m.group(1)),
                 "draws": int(m.group(2)), "window_s": win,
                 "offscreen_last": int(o.group(1)) if o else None,
                 "vsh_failed": int(v.group(1)) if v else None,
+                "sync_ms": float(s.group(1)) if s else None,
+                "readback_ms": float(s.group(2)) if s and s.group(2) else None,
+                "present_ms": float(s.group(3)) if s and s.group(3) else None,
+                "busy_flips": int(s.group(4)) if s and s.group(4) else None,
+                "dxgi_present_ms": float(s.group(5)) if s and s.group(5) else None,
+                "dxgi_present_calls": int(s.group(6)) if s and s.group(6) else None,
             })
             continue
         if RE_WINDOW_OPEN.search(line):
