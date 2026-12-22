@@ -704,6 +704,9 @@ static void vh_launch_defaults(int launcher)
      *    CPU; the sound thread and the game raced without it). */
     vh_setenv_default("RECOMP_CONTIG_AVOID_IMAGE", "1");
     vh_setenv_default("RECOMP_GUEST_LOCK", "1");
+    /*  - the two threads that make the 60 Hz vblank at time-critical priority. At normal a busy PC woke them late, and the
+     *    vblank slipped with them (VH-008). RECOMP_VBLANK_PRIO=0 puts them back. */
+    vh_setenv_default("RECOMP_VBLANK_PRIO", "15");
     /*  - triangle strips whose triangles all wind the same way, as the console
      *    draws them: the renderer culls by winding (VH-010). */
     vh_setenv_default("RECOMP_STRIP_ALT_WINDING", "1");

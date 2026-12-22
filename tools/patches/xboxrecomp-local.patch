@@ -368,7 +368,7 @@ index c2616e8..ba6fcc9 100644
  extern UCHAR                   xbox_HDKey[16];
  extern UCHAR                   xbox_SignatureKey[16];
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index b6e73e0..54145d4 100644
+index b6e73e0..f64e2a7 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
 @@ -976,6 +976,46 @@ static int  bridge_handle_is_async(uint32_t token);
@@ -475,7 +475,43 @@ index b6e73e0..54145d4 100644
      fflush(stderr);
      g_eax = 0;
  }
-@@ -3245,9 +3314,24 @@ static void kernel_vblank_raise(void)
+@@ -2913,6 +2982,27 @@ int xbox_VblankAckWait(volatile uint32_t *pcrtc_intr, volatile uint32_t *pmc_int
+     }
+ }
+ 
++/* RECOMP_VBLANK_PRIO: the Win32 priority of the two threads the vblank runs
++ * on, this file's timer thread and the ack thread its DPC spins on. 15 is
++ * THREAD_PRIORITY_TIME_CRITICAL. Unset or 0 leaves them at normal, where a
++ * busy PC wakes them late: the vblank slips, and with it the frame a title
++ * presents on it. macOS asks for the same thing with a time-constraint
++ * policy (host_time.c). Both sleep between vblanks, so the level takes
++ * nothing from the rest of the PC. */
++static void kernel_vblank_thread_prio(void)
++{
++#ifdef _WIN32
++    const char *e = getenv("RECOMP_VBLANK_PRIO");
++    int prio = e ? atoi(e) : 0;
++
++    if (prio && !SetThreadPriority(GetCurrentThread(), prio)) {
++        fprintf(stderr, "  [NV2A] RECOMP_VBLANK_PRIO=%d refused (error %lu)\n",
++                prio, (unsigned long)GetLastError());
++        fflush(stderr);
++    }
++#endif
++}
++
+ static HANDLE g_vbl_ack_event;
+ /* Vblanks whose ack never came: the bit was left for the next one. Acks
+  * that came after the 2 ms yield, and the latest of them. Reported, and
+@@ -2934,6 +3024,7 @@ static DWORD WINAPI kernel_vblank_ack_thread(LPVOID unused)
+     int r = XBOX_VBL_ACK_ON_TIME;
+ 
+     (void)unused;
++    kernel_vblank_thread_prio();
+     for (;;) {
+         long late_ms;
+ 
+@@ -3245,9 +3336,24 @@ static void kernel_vblank_raise(void)
   * edge, 0 when vblanks are off. */
  #define VBLANK_RESTART_NS 100000000ull
  
@@ -501,7 +537,7 @@ index b6e73e0..54145d4 100644
  }
  
  static int kernel_vblank_tick_ns(uint64_t now_ns, uint64_t *next_due_ns)
-@@ -3500,9 +3584,9 @@ static void bridge_KeConnectInterrupt(void)
+@@ -3500,9 +3606,9 @@ static void bridge_KeConnectInterrupt(void)
          if (vector < XBOX_MAX_VECTORS) {
              g_connected_isr[vector] = interrupt_va;
              fprintf(stderr, "  [KERNEL] KeConnectInterrupt: vector %u -> "
@@ -513,7 +549,15 @@ index b6e73e0..54145d4 100644
              fflush(stderr);
          }
      }
-@@ -4276,6 +4360,14 @@ static NTSTATUS bridge_create_file_impl(
+@@ -3815,6 +3921,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
+     }
+ #endif
+ 
++    kernel_vblank_thread_prio();
+     kernel_timer_loop_ns();
+     return 0;
+ }
+@@ -4276,6 +4383,14 @@ static NTSTATUS bridge_create_file_impl(
              fprintf(stderr, "  [FILE] %s (disp %u opts 0x%X from 0x%08X) -> 0x%08X\n",
                      gpath, (unsigned)disposition, (unsigned)options,
                      g_xbox_kernel_caller, status);
@@ -528,7 +572,7 @@ index b6e73e0..54145d4 100644
      }
      fflush(stderr);
      return st;
-@@ -4777,6 +4869,9 @@ static void bridge_NtReadFile(void)
+@@ -4777,6 +4892,9 @@ static void bridge_NtReadFile(void)
           * whatever precedes the file it actually wants, and a read that stops
           * early looks identical to one that never started -- until you can
           * see where each one landed. */
