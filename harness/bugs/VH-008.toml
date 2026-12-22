@@ -41,7 +41,7 @@ Where the two longest alley pauses go (22122504-alleyp, 252 and 266 ms, stacks s
 and 7 of 26 samples of the title's main thread, the rest is spread over many of its functions. Making that routine alone faster would leave
 most of the pause. The generated code is already built with -O3.
 Later the same day, the report's two cutscenes on build 77a6b1b8fecdf165, 1x, every frame over 25 ms logged. 22175018-roofB: none in the 90 s of
-the roof, none in the 66 s of the train. 22174522-roofA: none in the train, but the roof fell to 22 fps for about 40 s in the minute after
+the roof, none in the first 66 s of the train (both runs were closed before it ended). 22174522-roofA: none in the train, but the roof fell to 22 fps for about 40 s in the minute after
 Steam was started on the same PC, nearly all of the lost time outside the renderer; roofB had a similar spell during the fight, cause not identified. What is
 left of the stutter there follows the load of the PC. 2x and above were not measured with the PC free.
 The vblank clock: on a busy PC its two threads woke late at normal priority. RECOMP_VBLANK_PRIO=15, now the default of the exe, runs them
