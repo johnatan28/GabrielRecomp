@@ -121,9 +121,11 @@ static void vh_enable_native_widescreen(void)
 #ifdef VH_PROFILE_EU_AU
 #define YOUR_GAME_ENTRY_POINT   0x000FA2AF
 #define VH_D3D_DEVICE_PTR       0x0016C1F8u
+#define VH_SCOREBOARD_ITEM      0x000BC380u
 #else
 #define YOUR_GAME_ENTRY_POINT   0x000F9F6F
 #define VH_D3D_DEVICE_PTR       0x0016BE78u
+#define VH_SCOREBOARD_ITEM      0x000BC0A0u
 #endif
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
@@ -959,6 +961,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
     CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
     nv2a_pb_set_sw_method_hook(vh_sw_method);
+    /* The scoreboard item (src/recomp_manual.c), checked against the loaded
+     * image first. */
+    {
+        extern uint32_t vh_scoreboard_item;
+        static const uint8_t rest[] = { 0x84, 0xC0, 0x75, 0x0F, 0x6A, 0x01, 0xE8 };
+        const uint8_t *code = (const uint8_t *)((uintptr_t)VH_SCOREBOARD_ITEM + g_xbox_mem_offset);
+
+        if (code[0] == 0xA0 && !memcmp(code + 5, rest, sizeof rest))
+            vh_scoreboard_item = VH_SCOREBOARD_ITEM;
+        else
+            fprintf(stderr, "[BOOT] no scoreboard item at 0x%08X: left alone\n", VH_SCOREBOARD_ITEM);
+    }
     /* Renderer: Direct3D 11 by default (src/gpu/d3d11_backend.c);
      * VH_RENDERER=cpu keeps the toolkit's CPU rasteriser, VH_NULL_BACKEND=1
      * draws nothing (profiling). */

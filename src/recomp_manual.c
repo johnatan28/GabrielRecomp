@@ -51,6 +51,22 @@ extern ptrdiff_t g_xbox_mem_offset;
 
 /* ── Manual function overrides ─────────────────────────────── */
 
+/* "Scoreboard" in the title menu reboots the console into stats.xbe, the disc's
+ * Xbox Live score viewer: another program, which this build does not have, for
+ * a service that is gone. The player saw the game close (VH-015). The item does
+ * nothing instead, as in the title's own code when its flag 0x258138 (US
+ * 0x257D80) is set. main.c gives the item's address, which depends on the disc
+ * revision; 0 leaves the title's code alone. */
+uint32_t vh_scoreboard_item;
+
+static void vh_scoreboard_ignored(void)
+{
+    extern __declspec(thread) uint32_t g_esp;
+
+    fprintf(stderr, "[MENU] Scoreboard needs stats.xbe and Xbox Live: ignored\n");
+    g_esp += 4;   /* ret */
+}
+
 /*
  * Return a function pointer to override the given Xbox VA, or NULL
  * to fall through to the auto-generated dispatch table.
@@ -87,15 +103,7 @@ extern ptrdiff_t g_xbox_mem_offset;
  */
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
-    /*
-     * TODO: Add your overrides here. Examples:
-     *
-     * if (xbox_va == 0x00012345) return traced_sub_00012345;
-     * if (xbox_va == 0x00067890) return stub_00067890;
-     * if (xbox_va == 0x000ABCDE) return fixed_sub_000ABCDE;
-     */
-
-    (void)xbox_va;
+    if (xbox_va == vh_scoreboard_item) return vh_scoreboard_ignored;
     return (recomp_func_t)0;
 }
 
