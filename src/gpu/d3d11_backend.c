@@ -682,6 +682,7 @@ static int device_up(void)
         rd.FillMode = D3D11_FILL_SOLID;
         rd.CullMode = D3D11_CULL_NONE;
         rd.DepthClipEnable = FALSE;
+        rd.ScissorEnable = TRUE;
         if (FAILED(ID3D11Device_CreateBuffer(s_dev, &bd, NULL, &s_vb))
             || FAILED(ID3D11Device_CreateBuffer(s_dev, &cd, NULL, &s_cb))
             || FAILED(ID3D11Device_CreateRasterizerState(s_dev, &rd, &s_rs))) {
@@ -788,6 +789,7 @@ static uint32_t surface_bytes(const Target *t) { return t->pitch * t->h; }
 
 /* src stretched into dst's rectangle. Leaves the NV2A pipeline bound again,
  * with no surface: the next clear/draw rebinds its own. */
+static void set_scissor(LONG x0, LONG y0, LONG x1, LONG y1);
 static void blit(ID3D11ShaderResourceView *src, ID3D11RenderTargetView *dst,
                  float x, float y, float w, float h, int linear)
 {
@@ -799,6 +801,7 @@ static void blit(ID3D11ShaderResourceView *src, ID3D11RenderTargetView *dst,
     ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, NULL, 0);
     ID3D11DeviceContext_RSSetState(s_ctx, s_rs);        /* not the title's last culling */
     ID3D11DeviceContext_RSSetViewports(s_ctx, 1, &vp);
+    set_scissor(0, 0, 16384, 16384);
     ID3D11DeviceContext_IASetInputLayout(s_ctx, NULL);
     ID3D11DeviceContext_VSSetShader(s_ctx, s_blit_vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(s_ctx, s_blit_ps, NULL, 0);
@@ -1008,78 +1011,72 @@ static Target *target_find(uint32_t va)
     return NULL;
 }
 
-/* Same memory, slightly different size: Van Helsing sets its shadow map (808F8000, pitch 512) up as 128x128 to
- * clear it and as 126x126 to draw into it (a 1-pixel border), every frame. As two targets, each switch destroyed the
- * other and re-created it from stale guest memory: the clear was lost and the shadow was drawn over old contents
- * (the flickering / broken shadows). On the console it is one surface. Within VH_MERGE_PX (default 8, 0 = off)
- * pixels, same address, pitch and format, one target of the larger size serves both. */
-static int same_surface(const Target *c, const Nv2aSurface *s)
-{
-    static int px = -1;
-    uint32_t dw, dh;
-    if (px < 0) { const char *e = getenv("VH_MERGE_PX"); px = e ? atoi(e) : 8; }
-    if (c->va != s->color_va || c->pitch != s->pitch || c->bpp != s->bytes_per_pixel) return 0;
-    if (c->w == s->width && c->h == s->height) return 1;
-    if (!px) return 0;
-    dw = c->w > s->width ? c->w - s->width : s->width - c->w;
-    dh = c->h > s->height ? c->h - s->height : s->height - c->h;
-    return dw <= (uint32_t)px && dh <= (uint32_t)px;
-}
-
+/* The surface a draw lands on is its address, pitch and format; SET_SURFACE_CLIP is a window onto it and says nothing about
+ * its size. Van Helsing narrows the window in the middle of a frame: to 126x126 inside its 128x128 shadow maps, and to
+ * 639x340 for the quad that blends the last frame over this one in cutscenes. Taking each window for a surface of its own
+ * threw the finished frame away and refilled it from guest memory, frames old: the picture stood still, cycling through the
+ * title's three buffers. The texture covers the widest window seen; it only ever grows, and keeps its pixels when it does. */
 static Target *target_get(const Nv2aSurface *s)
 {
-    Target *t = NULL, *lru = &s_rt[0];
-    uint32_t want_w = s->width, want_h = s->height;
+    uint32_t w = s->clip_x + s->width, h = s->clip_y + s->height;
+    Target *t = target_find(s->color_va), old;
+    D3D11_TEXTURE2D_DESC d;
     int i;
-    for (i = 0; i < MAX_TARGETS; i++) {
-        Target *c = &s_rt[i];
-        if (c->tex && same_surface(c, s)) {
-            if (c->w >= s->width && c->h >= s->height) { t = c; break; }
-            /* the existing one is the smaller: re-create once at the larger size of both */
-            if (c->w > want_w) want_w = c->w;
-            if (c->h > want_h) want_h = c->h;
-            continue;
+
+    memset(&old, 0, sizeof old);
+    if (t && t->pitch == s->pitch && t->bpp == s->bytes_per_pixel) {
+        if (t->w >= w && t->h >= h) {
+            if (t != s_bound_rt && sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
+                /* the guest wrote it behind our back -- checked when the target is
+                 * (re)bound, not on every draw into the target already bound */
+                if (t->w < 256) s_f_small_reup++;
+                target_upload(t);
+            }
+            t->last_use = ++s_clock;
+            return t;
         }
-        if (!c->tex) { lru = c; }
-        else if (lru->tex && c->last_use < lru->last_use) lru = c;
-    }
-    if (!t) {
-        D3D11_TEXTURE2D_DESC d;
-        Target *old = target_find(s->color_va);   /* same address, new shape */
+        if (w < t->w) w = t->w;
+        if (h < t->h) h = t->h;
+        old = *t;
+    } else {
+        if (!t) {
+            t = &s_rt[0];
+            for (i = 1; i < MAX_TARGETS && t->tex; i++)
+                if (!s_rt[i].tex || s_rt[i].last_use < t->last_use) t = &s_rt[i];
+        }
         if (s->width < 256 && rtt_log())
-            fprintf(stderr, "[RTT] new target %08X %ux%u pitch %u bpp %u (replacing %s %ux%u pitch %u bpp %u)\n",
-                    s->color_va, s->width, s->height, s->pitch, s->bytes_per_pixel,
-                    old ? "same-address" : "lru", old ? old->w : lru->w, old ? old->h : lru->h,
-                    old ? old->pitch : lru->pitch, old ? old->bpp : lru->bpp);
-        if (old) lru = old;
-        if (lru == s_bound_rt) s_bound_rt = NULL;
-        if (lru == s_last_drawn) s_last_drawn = NULL;
-        if (lru == s_last_screen) s_last_screen = NULL;
-        target_free(lru);
-        t = lru;
-        memset(&d, 0, sizeof d);
-        t->sc = scale_for(want_w, want_h);
-        d.Width = want_w * t->sc; d.Height = want_h * t->sc;
-        d.MipLevels = 1; d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
-        d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &t->tex))) {
-            memset(t, 0, sizeof *t);
-            return NULL;
-        }
-        ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->rtv);
-        ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
-        t->va = s->color_va; t->w = want_w; t->h = want_h;
-        t->pitch = s->pitch; t->bpp = s->bytes_per_pixel;
-        t->gen = ++s_target_gen;
-        if (t->w < 256) s_f_small_new++;
-        target_upload(t);
-    } else if (t != s_bound_rt && sparse_hash(t->va, surface_bytes(t)) != t->guest_hash) {
-        /* the guest wrote it behind our back -- checked when the target is
-         * (re)bound, not on every draw into the target already bound */
-        if (t->w < 256) s_f_small_reup++;
-        target_upload(t);
+            fprintf(stderr, "[RTT] new target %08X %ux%u pitch %u bpp %u (replacing %08X %ux%u pitch %u bpp %u)\n",
+                    s->color_va, w, h, s->pitch, s->bytes_per_pixel, t->va, t->w, t->h, t->pitch, t->bpp);
+        if (t == s_last_drawn) s_last_drawn = NULL;
+        if (t == s_last_screen) s_last_screen = NULL;
+        target_free(t);
+    }
+    if (t == s_bound_rt) s_bound_rt = NULL;
+    memset(t, 0, sizeof *t);
+    memset(&d, 0, sizeof d);
+    t->sc = scale_for(w, h);
+    d.Width = w * t->sc; d.Height = h * t->sc;
+    d.MipLevels = 1; d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &t->tex))) {
+        memset(t, 0, sizeof *t);
+        if (old.tex) { *t = old; t->last_use = ++s_clock; return t; }    /* draw into what there is */
+        return NULL;
+    }
+    ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->rtv);
+    ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
+    t->va = s->color_va; t->w = w; t->h = h;
+    t->pitch = s->pitch; t->bpp = s->bytes_per_pixel;
+    t->gen = ++s_target_gen;
+    if (t->w < 256) s_f_small_new++;
+    target_upload(t);
+    if (old.tex) {
+        blit(old.srv, t->rtv, 0, 0, (float)(old.w * t->sc), (float)(old.h * t->sc), 1);
+        ID3D11ShaderResourceView_Release(old.srv);
+        ID3D11RenderTargetView_Release(old.rtv);
+        ID3D11Texture2D_Release(old.tex);
     }
     t->last_use = ++s_clock;
     return t;
@@ -1120,6 +1117,16 @@ static DepthTarget *depth_get(uint32_t va, uint32_t w, uint32_t h)
     return z;
 }
 
+/* Every rasteriser state has the scissor on; this is the rectangle last set. */
+static void set_scissor(LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    static D3D11_RECT now;
+    D3D11_RECT r = { x0, y0, x1, y1 };
+    if (!memcmp(&r, &now, sizeof r)) return;
+    now = r;
+    ID3D11DeviceContext_RSSetScissorRects(s_ctx, 1, &r);
+}
+
 static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
 {
     Target *t;
@@ -1129,7 +1136,7 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
         return 0;
     t = target_get(s);
     if (!t) return 0;
-    z = depth_get(zeta_va, t->w, t->h);          /* the target's real size (same_surface may have merged 126 into 128) */
+    z = depth_get(zeta_va, t->w, t->h);          /* the surface's size, not the clip's */
     if (t != s_bound_rt || z != s_bound_zt) {
         D3D11_VIEWPORT vp = { 0, 0, (float)(t->w * t->sc), (float)(t->h * t->sc), 0, 1 };
         ID3D11ShaderResourceView *none = NULL;
@@ -1139,6 +1146,8 @@ static int bind_surface(const Nv2aSurface *s, uint32_t zeta_va)
         s_bound_rt = t;
         s_bound_zt = z;
     }
+    set_scissor((LONG)(s->clip_x * t->sc), (LONG)(s->clip_y * t->sc), (LONG)((s->clip_x + s->width) * t->sc),
+                (LONG)((s->clip_y + s->height) * t->sc));
     return 1;
 }
 
@@ -1551,6 +1560,7 @@ static ID3D11RasterizerState *raster_state(const Nv2aRenderState *r, UINT sc)
     d.CullMode = key[3] == VH_CULL_NONE ? D3D11_CULL_NONE : key[3] == VH_CULL_FRONT ? D3D11_CULL_FRONT : D3D11_CULL_BACK;
     d.FrontCounterClockwise = key[4] != 0;
     d.DepthClipEnable = FALSE;
+    d.ScissorEnable = TRUE;
     d.DepthBias = (INT)(int32_t)key[1];
     d.SlopeScaledDepthBias = slope;
     if (FAILED(ID3D11Device_CreateRasterizerState(s_dev, &d, &s)))
@@ -1608,12 +1618,58 @@ static LONGLONG s_t_dxgi_present;
 static unsigned s_dxgi_present_calls;
 static LONGLONG qpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 
+static void be_draw(const Nv2aSurface *s, const Nv2aBatch *b);
+
+/* A clear of part of the surface. D3D11 clears whole views only, so a quad writes the values, whatever was there. */
+static void clear_part(const Nv2aSurface *s, const Nv2aRenderState *rs, uint32_t flags, uint32_t argb, uint32_t zstencil)
+{
+    static const int right[6] = { 0, 1, 0, 1, 1, 0 }, low[6] = { 0, 0, 1, 0, 1, 1 };
+    Nv2aRenderState r;
+    Nv2aVertex v[6];
+    Nv2aBatch b;
+    int i;
+
+    memset(&r, 0, sizeof r);
+    memset(v, 0, sizeof v);
+    memset(&b, 0, sizeof b);
+    r.zeta_va = rs->zeta_va;
+    r.color_mask = (flags & 0xF0u) ? 0x01010101u : 0;
+    r.depth_max = 16777215.0f;
+    r.depth_test_enable = r.depth_write = flags & 1u;
+    r.depth_func = r.stencil_func = 0x207;                                  /* GL_ALWAYS */
+    r.stencil_enable = (flags >> 1) & 1u;
+    r.stencil_ref = zstencil & 0xFFu;
+    r.stencil_func_mask = r.stencil_write_mask = 0xFFu;
+    r.stencil_fail = r.stencil_zfail = r.stencil_zpass = 0x1E01;            /* GL_REPLACE */
+    for (i = 0; i < 6; i++) {
+        v[i].x = (float)(s->clip_x + (right[i] ? s->width : 0)) / (float)(s->aa_sx ? s->aa_sx : 1);
+        v[i].y = (float)(s->clip_y + (low[i] ? s->height : 0)) / (float)(s->aa_sy ? s->aa_sy : 1);
+        v[i].z = (float)(zstencil >> 8);
+        v[i].rhw = 1.0f;
+        v[i].diffuse = argb;
+    }
+    b.vertices = v; b.count = 6; b.state = &r;
+    be_draw(s, &b);
+}
+
 static void be_clear(const Nv2aSurface *s, const Nv2aRenderState *rs,
                      uint32_t flags, uint32_t argb, uint32_t zstencil)
 {
     LONGLONG t0 = qpc();
     if (!device_up() || !bind_surface(s, rs->zeta_va))
         return;
+    if (s->clear_x0 || s->clear_y0 || s->clear_x1 < s_bound_rt->w || s->clear_y1 < s_bound_rt->h) {
+        Nv2aSurface part = *s;
+        uint32_t x1 = s->clear_x1 < s_bound_rt->w ? s->clear_x1 : s_bound_rt->w;
+        uint32_t y1 = s->clear_y1 < s_bound_rt->h ? s->clear_y1 : s_bound_rt->h;
+        if (s->clear_x0 >= x1 || s->clear_y0 >= y1)
+            return;
+        part.clip_x = s->clear_x0; part.width = x1 - s->clear_x0;
+        part.clip_y = s->clear_y0; part.height = y1 - s->clear_y0;
+        clear_part(&part, rs, flags, argb, zstencil);
+        s_stat_clears++;
+        return;
+    }
     if (flags & 0xF0u) {
         float c[4] = { ((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
                        (argb & 0xFF) / 255.0f, ((argb >> 24) & 0xFF) / 255.0f };
@@ -1966,8 +2022,8 @@ static float wide_quad_scale(const Nv2aSurface *s, const Nv2aBatch *b, float *ce
     const Nv2aFfpBatch *f = b->ffp;
     const Nv2aFfpConstants *k = f->k;
     const Nv2aTexture *t = b->stages[0];
-    const float width = (float)(s->width / (s->aa_sx ? s->aa_sx : 1));
-    const float height = (float)(s->height / (s->aa_sy ? s->aa_sy : 1));
+    const float width = (float)(s_bound_rt->w / (s->aa_sx ? s->aa_sx : 1));      /* the surface, not the clip */
+    const float height = (float)(s_bound_rt->h / (s->aa_sy ? s->aa_sy : 1));
     float quad[4] = { 1e9f, -1e9f, 1e9f, -1e9f }, uv[4] = { 1e9f, -1e9f, 1e9f, -1e9f };
     int movie, copy;
     uint32_t i;

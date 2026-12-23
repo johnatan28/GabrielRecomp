@@ -663,7 +663,7 @@ index 41d8c21..e1c3be7 100644
          /* 0x58 is MiscFlags (0); DvdRegion is the last field, at 0x5C. */
          { ULONG v = 1; memcpy(blk + 0x5C, &v, 4); }                       /* DVD region 1 */
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
-index 87788ed..2e0c206 100644
+index 87788ed..d809d94 100644
 --- a/src/kernel/nv2a_backend.h
 +++ b/src/kernel/nv2a_backend.h
 @@ -28,6 +28,7 @@
@@ -674,7 +674,22 @@ index 87788ed..2e0c206 100644
  
  /* The colour surface being drawn into, in real (anti-aliased) pixels.
   * aa_sx/aa_sy give the anti-aliasing factor, so width/aa_sx is the logical
-@@ -51,6 +52,14 @@ typedef struct {
+@@ -38,6 +39,14 @@ typedef struct {
+     uint32_t pitch;             /* bytes per row */
+     uint32_t bytes_per_pixel;   /* 2 or 4 */
+     uint32_t aa_sx, aa_sy;      /* 1 or 2 each */
++    /* Where the clip rectangle starts. The rectangle is a window onto the
++     * surface, not the surface: a title narrows it for one pass and widens it
++     * again, and everything outside keeps its pixels. */
++    uint32_t clip_x, clip_y;
++    /* clear() only: what the clear covers, real pixels, end exclusive
++     * (SET_CLEAR_RECT, or the clip if the title sent none). It can reach past
++     * the clip; a back end cuts it to the surface it knows. */
++    uint32_t clear_x0, clear_y0, clear_x1, clear_y1;
+ } Nv2aSurface;
+ 
+ /* A texture as the title programmed it. uv in Nv2aVertex are in texels. */
+@@ -51,6 +60,14 @@ typedef struct {
       * a linear texture) and the raw SET_TEXTURE_FILTER word (MIN in bits
       * 16-23). A back end that ignores them samples level 0. */
      uint32_t levels, filter;
@@ -689,7 +704,7 @@ index 87788ed..2e0c206 100644
  } Nv2aTexture;
  
  typedef struct {
-@@ -80,13 +89,122 @@ typedef struct {
+@@ -80,13 +97,122 @@ typedef struct {
       * that ignores these draws that pass over the whole surface. */
      uint32_t stencil_enable, stencil_func, stencil_ref, stencil_func_mask;
      uint32_t stencil_write_mask, stencil_fail, stencil_zfail, stencil_zpass;
@@ -812,7 +827,7 @@ index 87788ed..2e0c206 100644
  } Nv2aBatch;
  
  typedef struct {
-@@ -112,6 +230,17 @@ void nv2a_backend_register(const Nv2aBackend *backend);
+@@ -112,6 +238,17 @@ void nv2a_backend_register(const Nv2aBackend *backend);
  void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
                                               void (*present_sync)(void));
  
@@ -830,7 +845,7 @@ index 87788ed..2e0c206 100644
  /* Decode a whole texture to 0xAARRGGBB, row-major, width*height entries.
   * Handles every format the executor can sample (swizzled, linear, DXT).
   * Returns 0 if the format is not supported. */
-@@ -127,4 +256,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+@@ -127,4 +264,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
   * the semaphore context DMA object through RAMIN. */
  void nv2a_pb_set_semaphore_target(uint32_t guest_va);
  
@@ -844,7 +859,7 @@ index 87788ed..2e0c206 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..df1483b 100644
+index 57e8f8e..267cf8c 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -364,7 +364,7 @@ static struct {
@@ -887,7 +902,33 @@ index 57e8f8e..df1483b 100644
  static void current_surface(Nv2aSurface *out)
  {
      out->color_va        = dma_resolve(s_gpu.color_offset);
-@@ -839,6 +856,9 @@ static void current_render_state(Nv2aRenderState *r)
+@@ -806,6 +823,25 @@ static void current_surface(Nv2aSurface *out)
+     out->bytes_per_pixel = surface_bpp();
+     out->aa_sx           = s_gpu.aa_sx > 1.5f ? 2 : 1;
+     out->aa_sy           = s_gpu.aa_sy > 1.5f ? 2 : 1;
++    out->clip_x          = s_gpu.clip_x;
++    out->clip_y          = s_gpu.clip_y;
++    out->clear_x0 = out->clear_y0 = out->clear_x1 = out->clear_y1 = 0;
++}
++
++/* What CLEAR_SURFACE covers: its own rectangle (inclusive, before
++ * anti-aliasing), not the clip; the clip if the title never sent one. */
++static void clear_rectangle(Nv2aSurface *s)
++{
++    s->clear_x0 = s->clip_x; s->clear_x1 = s->clip_x + s->width;
++    s->clear_y0 = s->clip_y; s->clear_y1 = s->clip_y + s->height;
++    if (s_gpu.clear_rect_set & 1) {
++        s->clear_x0 = (s_gpu.clear_rect_h & 0xFFFF) * s->aa_sx;
++        s->clear_x1 = ((s_gpu.clear_rect_h >> 16) + 1) * s->aa_sx;
++    }
++    if (s_gpu.clear_rect_set & 2) {
++        s->clear_y0 = (s_gpu.clear_rect_v & 0xFFFF) * s->aa_sy;
++        s->clear_y1 = ((s_gpu.clear_rect_v >> 16) + 1) * s->aa_sy;
++    }
+ }
+ 
+ /* Render state in the NV2A's own values, gathered from what the executor
+@@ -839,6 +875,9 @@ static void current_render_state(Nv2aRenderState *r)
      r->stencil_fail      = s_reg[0x0370 / 4];        /* SET_STENCIL_OP_FAIL */
      r->stencil_zfail     = s_reg[0x0374 / 4];        /* SET_STENCIL_OP_ZFAIL */
      r->stencil_zpass     = s_reg[0x0378 / 4];        /* SET_STENCIL_OP_ZPASS */
@@ -897,7 +938,7 @@ index 57e8f8e..df1483b 100644
  }
  
  static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb);
-@@ -856,7 +876,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
+@@ -856,7 +895,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
      s_gpu.texs[0].color  = tex->color;
      s_gpu.texs[0].addr_u = 3;
      s_gpu.texs[0].addr_v = 3;
@@ -906,7 +947,15 @@ index 57e8f8e..df1483b 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1909,10 +1929,11 @@ static int batch_is_ffp(void)
+@@ -911,6 +950,7 @@ static void clear_surface(uint32_t param)
+         if (!s_gpu.color_offset || !s_gpu.pitch || !s_gpu.clip_h || bpp == 0)
+             return;
+         current_surface(&surf);
++        clear_rectangle(&surf);
+         current_render_state(&rs);
+         s_backend->clear(&surf, &rs, param, s_gpu.clear_color,
+                          s_gpu.zstencil_clear);
+@@ -1909,10 +1949,11 @@ static int batch_is_ffp(void)
   *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
   * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
   *
@@ -921,7 +970,7 @@ index 57e8f8e..df1483b 100644
  #define NV_LIGHTS 8
  
  /* RECOMP_STRIP_ALT_WINDING, off by default: emit every odd triangle of a
-@@ -1931,8 +1952,15 @@ static int strip_alt_winding(void)
+@@ -1931,8 +1972,15 @@ static int strip_alt_winding(void)
      return on;
  }
  
@@ -939,7 +988,7 @@ index 57e8f8e..df1483b 100644
  static int ffp_flip_normals(void)
  {
      static int on = -1;
-@@ -1942,99 +1970,338 @@ static int ffp_flip_normals(void)
+@@ -1942,99 +1990,338 @@ static int ffp_flip_normals(void)
      return on;
  }
  
@@ -1342,7 +1391,7 @@ index 57e8f8e..df1483b 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2049,14 +2316,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2336,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
      out->pos[2] = clip[2] / w + off[2];
      out->pos[3] = w;
  
@@ -1432,7 +1481,7 @@ index 57e8f8e..df1483b 100644
      return 1;
  }
  
-@@ -2162,6 +2500,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2520,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -1446,7 +1495,7 @@ index 57e8f8e..df1483b 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2533,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2553,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -1491,7 +1540,7 @@ index 57e8f8e..df1483b 100644
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2579,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2599,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -1543,7 +1592,7 @@ index 57e8f8e..df1483b 100644
      note_drawn();
  }
  
-@@ -3335,15 +3727,542 @@ static void xf_set_viewport(void)
+@@ -3335,15 +3747,542 @@ static void xf_set_viewport(void)
      s_xf_o[2] = of[2];
  }
  
@@ -2089,7 +2138,7 @@ index 57e8f8e..df1483b 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +4526,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +4546,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -2106,7 +2155,7 @@ index 57e8f8e..df1483b 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3629,8 +4558,15 @@ static void draw_primitive(void)
+@@ -3629,8 +4578,15 @@ static void draw_primitive(void)
      if (!s_gpu.prim || !s_gpu.idx_count)
          return;
      s_gpu.draws++;
@@ -2124,7 +2173,7 @@ index 57e8f8e..df1483b 100644
      s_gpu.verts += s_gpu.idx_count;
  
      /* How many batches carry coordinates at all, and what range they span.
-@@ -3667,6 +4603,19 @@ static void draw_primitive(void)
+@@ -3667,6 +4623,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -2144,7 +2193,7 @@ index 57e8f8e..df1483b 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +4650,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4670,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -2158,7 +2207,7 @@ index 57e8f8e..df1483b 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4401,7 +5355,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4401,7 +5375,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                      param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
                      s_gpu.clear_color, 10);
          clear_surface(param);
@@ -2169,7 +2218,7 @@ index 57e8f8e..df1483b 100644
              zbuf_clear();
          break;
  
-@@ -4469,7 +5425,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4469,7 +5445,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -2182,7 +2231,7 @@ index 57e8f8e..df1483b 100644
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
                  note_unhandled(method, param);   /* as before the hold */
-@@ -4632,6 +5592,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4632,6 +5612,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case 0x0354: s_gpu.depth_func = param; break; /* DEPTH_FUNC */
      case 0x035C: s_gpu.depth_mask = param; break; /* DEPTH_MASK */
      case 0x0214: s_gpu.zeta_offset = param; break;/* SURFACE_ZETA_OFFSET */
@@ -2192,7 +2241,7 @@ index 57e8f8e..df1483b 100644
      case 0x1D8C: s_gpu.zstencil_clear = param; break; /* ZSTENCIL_CLEAR_VALUE */
  
      default:
-@@ -4930,6 +5893,8 @@ void nv2a_pb_exec_report(void)
+@@ -4930,6 +5913,8 @@ void nv2a_pb_exec_report(void)
      fprintf(stderr, "[GPU] vertex programs: %u batches, %u vertices;"
                      " %u triangles dropped behind the eye\n",
              s_gpu.batches_program, s_gpu.verts_program, s_gpu.tris_behind);

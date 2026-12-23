@@ -83,9 +83,37 @@ The package with both changes, built from the disc copies as a player does (0.2.
 (another game took 1 to 5 cores): 23155126-fin4eu1 (EU, 4x) and 23155729-fin4us1 (US, 3x), 59.2-60.0 fps, 11 and 12 frames of 25 ms or more in
 253 s, 0 underruns. Two of them in each are the title's own pauses at a scene change: 117-151 ms in the roof, 216-250 ms as the train appears.
 """
+evidence_2026_12_23_evening = """
+The maintainer played that package at 4x (20261223-202409-hyde-4x-66c2bd): gameplay "beautiful, no lag", but the Hyde cutscene "still bugs a lot: many
+times, when the camera is about to change, the picture freezes", with the sound going on. His log shows a steady 60 fps there. Frame times cannot see it:
+the frames were on time, with old pictures in them.
+Pictures handed to the swap chain, recorded in the same scene (23192956-tua, 23193540-txa): in 7 stretches, about 29 of 68 seconds, each picture is the one
+shown three frames before. The title goes on drawing new frames; each of its three back buffers keeps an old picture, often one from the previous camera.
+Cause: in those shots the title blends the last frame over the new one, and narrows the clip to 639x340 at (0,68) for that quad. The back end took the
+clip for the surface's size: it dropped the 640x480 target with the finished frame, made a 639x340 one, then dropped that too, each time refilling from
+guest memory, which holds the picture of three frames ago. v0.1.3 has the same code.
+Fix: a surface is its address, pitch and format; the clip is a scissor, with its origin, and a clear covers its own rectangle (target_get in
+d3d11_backend.c, current_surface in the toolkit). backend_surface_test.c replays the sequence on WARP: the old frame came back before, the new one stays
+now, at 1x and 4x.
+Same scene with the fix: 23194629-tya, no repeated stretch in the 68 s of the roof; 23195125-trm3, none from the roof to 40 s into mission 1.
+The train: his session loads the next level 5 s after the train appears (76 s in the lab), as when the scene is skipped, and the sound stops there. The log
+has no error. NOT known: whether a button did it. In 23195125-trm3 the sound of the wagon runs to the end of the scene.
+"""
 
 [[history]]
 at = "2026-12-22T20:57:55+00:00"
 from = "open"
 to = "fix-unverified"
 reason = "log buffered (fd89ff3) and vblank threads time-critical (RECOMP_VBLANK_PRIO); the roof and train cutscenes have no frame over 25 ms at 1x with the PC free (22175018-roofB). Needs the player's word at 2x and above; the 100-280 ms pauses at saves remain"
+
+[[history]]
+at = "2026-12-23T20:34:00+00:00"
+from = "fix-unverified"
+to = "open"
+reason = "the maintainer still sees the picture freeze at camera changes (20261223-202409-hyde-4x-66c2bd)"
+
+[[history]]
+at = "2026-12-23T23:05:00+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "the back end threw finished frames away when the title narrowed the clip; none repeated in 23194629-tya and 23195125-trm3. Needs the maintainer's word"

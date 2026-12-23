@@ -490,3 +490,23 @@ dry: `[XA2] underrun`, a click. The count follows the load of the PC: none on th
 `RECOMP_APU_PRIO=15` (time-critical, now set by the exe) ends it. Switched every 4 s inside one run under that load plus a compiler, 36 phases each: 111 underruns at
 normal, none at 15 (`au1a`); none in the 69 phases of the next run (`au1b`). Frame times did not change. The thread takes 5-10 % of one core and sleeps
 between frames. The vblank threads got the same treatment before (`RECOMP_VBLANK_PRIO`).
+
+## A clip is not a surface: cutscenes that stood still — 2026-12-23
+
+Reported again on 0.2.0-1a5edc17: in the Hyde cutscene the picture freezes when the camera is about to change, with the sound going on, at a steady 60 fps.
+
+- Recorded at the swap chain (`23192956-tua`, `23193540-txa`): in 7 stretches of the scene, about 29 of 68 s, every picture equals the one three frames before. The
+  title draws new frames all along; its three back buffers (`0x80448000`, `0x80574000`, `0x806A0000`) each keep an old one.
+- The frame trace shows what those shots have in common: near the end of the frame the title narrows `SET_SURFACE_CLIP` to 639x340 at (0,68) and blends the
+  last frame over this one (constant alpha), then widens the clip to 640x480 for the black bars.
+- `target_get` took the clip for the surface's size. Each change dropped the target and refilled a new one from guest memory, which holds what the
+  readback left there three frames ago. The merge of 126x126 into 128x128 (`VH_MERGE_PX`, 2026-12-05, the shadow maps) was the same defect, patched for that size only.
+- Now a surface is its address, pitch and format. `Nv2aSurface` carries the clip's origin; the back end sets it as the scissor, and the target only grows.
+  `VH_MERGE_PX` is gone. A clear covers `SET_CLEAR_RECT`, cut to the surface; the title has only sent whole ones so far.
+- With it: `23194629-tya` (the scene) and `23195125-trm3` (roof, train, 40 s of mission 1) have no repeated stretch.
+
+The thin line at the left (VH-004) is another thing: the bars start at x = 0.53, half a guest pixel in, which is two uncovered columns at 4x. `edge_snap` puts
+an edge within the first half pixel on the surface's edge above 1x.
+
+What the frame times could not see: the frames were on time, and old. To check a picture that "freezes", compare each picture with the ones before it.
+Tests: `harness/tests/test_backend_surface.py` (the back end on WARP), `pb_clip_test.c`.

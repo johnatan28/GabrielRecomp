@@ -1,5 +1,5 @@
 """The toolkit's GPU thread, in native unit binaries, without starting the game: a kickoff is answered at the
-next command, and the software depth buffer is left alone while a back end draws."""
+next command, a back end is told where the clip and a clear are, and the software depth buffer is left alone while it draws."""
 import os
 import subprocess
 import tempfile
@@ -31,6 +31,9 @@ class GpuThread(unittest.TestCase):
 
     def test_a_kickoff_is_answered_at_the_next_command(self):
         self.run_native("pb_kickoff_test", ("nv2a_pb_scan.c",))
+
+    def test_a_back_end_is_told_where_the_clip_and_the_clear_are(self):
+        self.run_native("pb_clip_test", EXECUTOR)
 
     def test_a_back_end_needs_no_software_depth_buffer(self):
         self.run_native("pb_zclear_test", EXECUTOR, "/Dmalloc=test_malloc")
