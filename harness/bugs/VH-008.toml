@@ -64,6 +64,16 @@ The "sometimes freezes" of the 2026-12-07 report has a cause that fits: VH-016. 
 for good on the blow that empties Hyde's life bar, so the cutscene never started; with the gate, 23134227-hyr-g1 played it and went on to mission 1.
 The stutter itself, measured again on the fixed build at 4x in fullscreen (23131940-g17b): roof 59.1-60.0 fps with one pause of 150 ms, train
 60.0 fps with one of 233 ms, the loading pauses described above.
+Later the same day, the cause of most of the short stutter: two waits of ours, not of the title. (1) D3D's KickOff (sub_001530A0) asks the GPU for a
+flush and spins until it answers; the GPU thread answered once per 256 commands. That spin was 64 % of the render thread's working samples in the Hyde
+cutscene (22123851-cutnew) and 2.4-4.2 ms of every frame. (2) The GPU thread cleared a 5 MB software depth buffer three times a frame, about 1 ms, that
+nothing reads while Direct3D 11 draws. Switched every 4 s inside one run, whole route at 4x fullscreen (23142650-ab1a): frames of 25 ms or more
+11.8 -> 2.1 a minute, render thread 33 % -> 16 % of a core. With 16 busy processes on 16 logical cores (23143303-ab1load): 160 -> 69 a minute. With 8
+(23150816-fr1b, every 3 s): the roof 3 -> 1, and that one is the pause below. The shipped form (answer at the next command, 23144723-ab2a)
+leaves 0.16 ms of the wait and did as well as no wait at all.
+What is left in the roof is one pause of 130-150 ms near its start, the title's own work at a scene change: about half of it is a mutex taken and released
+tens of thousands of times (sub_000F9BF8 / sub_000F995B; 230,000-250,000 kernel calls in those ten seconds against 45,000), each a system call here.
+The DES-like routine is not in it (23151607-save2, 123 samples).
 """
 
 [[history]]

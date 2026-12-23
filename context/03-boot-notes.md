@@ -453,3 +453,31 @@ gate off the game froze four times out of four (the alley fight twice, the scene
 on the counter always came back to 0 and all four went through. The lost update itself shows nothing: the freeze comes later, at the next forced stop.
 
 The three `cli`/`sti` pairs in the image need nothing: a boot-time code patch, an IDT setter nobody calls, and a consistent read of the USB frame clock.
+
+## What the render thread was waiting for: a flush answered once per 256 commands — 2026-12-23
+
+XDK D3D's KickOff (EU `sub_001530A0`, US `sub_00152D20`) sets PFB `0x100410` bit 16 and spins until it clears, before it writes `DMA_PUT`. On the
+console that is a write-buffer flush, microseconds. Here host memory is coherent and there is nothing to flush, but the bit was cleared only by the
+GPU thread: once per pass and, inside a walk, once per 256 commands. A long command in between held the answer longer. About 22 kickoffs a frame,
+0.12 ms each.
+
+It hid well: a sampler shows the title's own function as the hottest one (64 % of the render thread's working samples in the Hyde cutscene), which
+reads as "the game is heavy". A tight self-loop on a register address is a wait, not work.
+
+- `nv2a_pb_scan.c`: a pending flush is answered at the walk's next command. Reading the register costs one load per command; the answering pass, which
+  reads the clock, still runs only when asked or every 256 commands.
+- `nv2a_pb_exec.c`: the software depth buffer (1280x1024 floats) is cleared only when the software rasteriser draws. It was three clears a frame,
+  0.3 ms each, on the same thread that owes the answer.
+
+| Switched inside one run, 4x fullscreen | before | after |
+|---|---|---|
+| Render thread, share of one core (`ab1a`) | 33 % | 16 % |
+| Frames of 25 ms or more, per minute (`ab1a`) | 11.8 | 2.1 |
+| The same with 16 busy processes (`ab1load`) | 160 | 69 |
+| Mission 1 with 16 busy processes (`ab1load`), in 20 s | 106 | 15 |
+
+`ab1a` and `ab1load` compare against no wait at all; `ab2a` shows the shipped form does as well (0.16 ms of wait left per frame, render thread 15 % in
+both). The generated code did not change, so neither did its hashes. Tests: `harness/tests/test_toolkit_gpu_thread.py`.
+
+Measuring on a PC in use: a comparison between runs means little, because a browser tab or another game moves the numbers more than the change does.
+Switch the behaviour every few seconds inside one run and count per phase.

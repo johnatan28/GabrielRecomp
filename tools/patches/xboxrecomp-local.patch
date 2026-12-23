@@ -811,7 +811,7 @@ index 87788ed..2e0c206 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..b89c42a 100644
+index 57e8f8e..df1483b 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -364,7 +364,7 @@ static struct {
@@ -2125,7 +2125,18 @@ index 57e8f8e..b89c42a 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +5423,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4401,7 +5355,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                     param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
+                     s_gpu.clear_color, 10);
+         clear_surface(param);
+-        if (param & 0x01)                         /* Z */
++        /* Z of the software rasteriser: 5 MB nothing reads while a back end
++         * draws, and a title clears depth several times a frame. */
++        if ((param & 0x01) && !backend_draws())
+             zbuf_clear();
+         break;
+ 
+@@ -4469,7 +5425,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -2138,7 +2149,7 @@ index 57e8f8e..b89c42a 100644
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
                  note_unhandled(method, param);   /* as before the hold */
-@@ -4632,6 +5590,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4632,6 +5592,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case 0x0354: s_gpu.depth_func = param; break; /* DEPTH_FUNC */
      case 0x035C: s_gpu.depth_mask = param; break; /* DEPTH_MASK */
      case 0x0214: s_gpu.zeta_offset = param; break;/* SURFACE_ZETA_OFFSET */
@@ -2148,7 +2159,7 @@ index 57e8f8e..b89c42a 100644
      case 0x1D8C: s_gpu.zstencil_clear = param; break; /* ZSTENCIL_CLEAR_VALUE */
  
      default:
-@@ -4930,6 +5891,8 @@ void nv2a_pb_exec_report(void)
+@@ -4930,6 +5893,8 @@ void nv2a_pb_exec_report(void)
      fprintf(stderr, "[GPU] vertex programs: %u batches, %u vertices;"
                      " %u triangles dropped behind the eye\n",
              s_gpu.batches_program, s_gpu.verts_program, s_gpu.tris_behind);
@@ -2158,10 +2169,24 @@ index 57e8f8e..b89c42a 100644
          fprintf(stderr, "[GPU] fixed-function transform: %u batches\n",
                  s_gpu.batches_ffp);
 diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
-index 5fab4c3..af1fbbe 100644
+index 5fab4c3..16006fd 100644
 --- a/src/kernel/nv2a_pb_scan.c
 +++ b/src/kernel/nv2a_pb_scan.c
-@@ -85,6 +85,14 @@ static uint16_t s_seen_slot[8][0x2000 / 4];
+@@ -59,9 +59,11 @@ static void exec_word(uint32_t subch, uint32_t method, uint32_t param)
+ static int s_exec_enabled = -1;
+ static int s_scan_enabled = -1;
+ 
+-/* Clears the NV2A request bits (xbox_memory_layout.c); called every 256
+- * words while executing, so kickoffs are answered mid-walk. */
++/* Clears the NV2A request bits (xbox_memory_layout.c); called while executing
++ * every 256 commands, and at the command after a kickoff's flush request. */
+ extern void xbox_Nv2aAckBusyBits(void);
++#define NV2A_PFB_WBC        0x100410u
++#define NV2A_PFB_WBC_FLUSH  0x10000u
+ static uint32_t s_ack_tick;
+ 
+ /* Either switch, read once. The answer "not set" has to be cached as well as
+@@ -85,6 +87,14 @@ static uint16_t s_seen_slot[8][0x2000 / 4];
  static void note(uint32_t subch, uint32_t method)
  {
      uint16_t *slot = &s_seen_slot[subch & 7][(method & 0x1FFC) / 4];
@@ -2176,6 +2201,43 @@ index 5fab4c3..af1fbbe 100644
  
      if (*slot) {
          s_seen[*slot - 1].count++;
+@@ -311,7 +321,7 @@ void nv2a_pb_scan(uint32_t put_phys)
+ {
+     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+     uint32_t put = put_phys & PB_PHYS_MASK;
+-    volatile uint32_t *get_reg = NULL;
++    volatile uint32_t *get_reg = NULL, *flush_reg = NULL;
+     uint32_t words = 0, jumps = 0, unknown = 0;
+ 
+     if (!pb_walk_enabled())
+@@ -320,8 +330,10 @@ void nv2a_pb_scan(uint32_t put_phys)
+         s_get = put, s_pend_left = 0;
+         return;
+     }
+-    if (s_exec_enabled)
++    if (s_exec_enabled) {
+         get_reg = xbox_Nv2aRegPtr(NV2A_USER_DMA_GET);
++        flush_reg = xbox_Nv2aRegPtr(NV2A_PFB_WBC);
++    }
+ 
+     pb_consume(mem, put, &words);             /* the method PUT stalled inside */
+ 
+@@ -345,8 +357,13 @@ void nv2a_pb_scan(uint32_t put_phys)
+         }
+         at = s_get;
+ 
+-        /* Keep answering kickoffs while executing; see xbox_Nv2aAckBusyBits. */
+-        if (s_exec_enabled && (++s_ack_tick & 0xFFu) == 0)
++        /* Keep answering kickoffs while executing; see xbox_Nv2aAckBusyBits.
++         * A flush request is answered at the next command: XDK D3D spins on
++         * it at every kickoff, before it even writes PUT, and at one answer
++         * per 256 commands that spin was half of the render thread's time. */
++        if (s_exec_enabled
++                && ((++s_ack_tick & 0xFFu) == 0
++                    || (flush_reg && (*flush_reg & NV2A_PFB_WBC_FLUSH))))
+             xbox_Nv2aAckBusyBits();
+ 
+         if (s_get >= PB_RAM_BYTES) {
 diff --git a/src/kernel/nv2a_vsh_interp.c b/src/kernel/nv2a_vsh_interp.c
 index c7fd25d..4dd776c 100644
 --- a/src/kernel/nv2a_vsh_interp.c
