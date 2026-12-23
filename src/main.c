@@ -661,6 +661,20 @@ static void vh_log_buffer(FILE *f)
     setvbuf(f, NULL, _IOFBF, 1 << 16);
 }
 
+/* Above normal, unless the player chose another class. The thread that feeds the GPU hardly ever sleeps, so on a PC with
+ * every core busy Windows made it wait whole time slices behind the other programs: in the lab, with 16 busy processes on
+ * 16 logical cores and the window in the background, 3.7 fps at normal against 59.3 (VH-008). VH_PRIORITY=normal leaves
+ * the class alone. */
+static void vh_raise_priority(void)
+{
+    const char *e = getenv("VH_PRIORITY");
+
+    if (e && !strcmp(e, "normal"))
+        return;
+    if (GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS
+        && !SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
+        fprintf(stderr, "[BOOT] SetPriorityClass failed (%lu)\n", GetLastError());
+}
 
 /* launcher: 1 when started with --game/--data. The game folder is then
  * absolute and the working directory is <data>\logs (vh_setup_data_dir), so
@@ -819,6 +833,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     vh_launch_defaults(args.has_game);
+    vh_raise_priority();
 #ifdef VH_PROFILE_EU_AU
     /* Only this profile is known to have the localized Xbox voice banks. */
     {

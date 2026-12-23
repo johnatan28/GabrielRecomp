@@ -2445,7 +2445,7 @@ static void be_present_sync(void)
 
 /* Hitches: a frame that took longer than VH_HITCH_MS (default 60, 0 = off) since the previous flip is logged with where the time
  * went: inside this back end (draw/tex/clear/sync, from the running totals' deltas) or outside it (the executor, the guest, file
- * I/O, the vblank pacing). Position in the log tells what else happened (file opens). First 300 only. */
+ * I/O, the vblank pacing). Position in the log tells what else happened (file opens). First 300 only (VH_HITCH_MAX). */
 static LONGLONG hc_last_q, hc_draw, hc_tex, hc_clear, hc_sync;
 static unsigned long long hc_new, hc_chg, hc_draws;
 
@@ -2462,17 +2462,18 @@ static void hitch_check(LONGLONG now_q)
     static unsigned long long frame_no;
     static long p_built;
     static double limit = -1.0;
-    static int printed;
+    static long printed, most = 300;
     LARGE_INTEGER f;
     double ms_per_tick, dt;
     QueryPerformanceFrequency(&f);
     ms_per_tick = 1000.0 / (double)f.QuadPart;
     if (limit < 0) {
-        const char *e = getenv("VH_HITCH_MS");
+        const char *e = getenv("VH_HITCH_MS"), *n = getenv("VH_HITCH_MAX");
         limit = e ? atof(e) : 60.0;
+        if (n) most = atol(n);
     }
     frame_no++;
-    if (last_q && limit > 0 && printed < 300) {
+    if (last_q && limit > 0 && printed < most) {
         dt = (double)(now_q - last_q) * ms_per_tick;
         if (dt > limit) {
             double d_draw = (double)(s_t_draw - p_draw) * ms_per_tick, d_tex = (double)(s_t_tex - p_tex) * ms_per_tick;
