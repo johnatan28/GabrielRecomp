@@ -45,7 +45,7 @@ Autorizado: editar o worktree. **Sem push, tag ou release sem OK do usuário.** 
 - **Trava do harness:** continua em vigor para `run`/`play`. As execuções foram feitas por `lab.py`, com escrita isolada por AppContainer e saves descartáveis.
 - **Versão decidida pelo usuário em 23/12: 0.2.0**, no lugar da 0.1.4, que nunca foi publicada. Ainda não aplicada. Trocar em `README.md`, `launcher/README.txt`, nas notas da versão e em `package.py --version 0.2.0`, antes de preparar as edições (o número entra no `build_id`). Manter "test release" no título. Não trocar os ids `0.1.4-...` já gravados em bugs e evidências: são builds que existiram.
 - **A conferir antes de compilar:** `22192740-sel2` (fix10) terminou em `0xC0000005` aos 251,4 s. Foi na série do seletor de fases, que depende de editar a RAM; a causa não foi confirmada. Se não vier da edição, bloqueia a release. A varredura das salas parou em `22195116-tz1` (rc 127) e `22195833-tz2` (rc 1, bate com o limite de 3500 s) e foi retomada: ver o `exit` do jogo nas duas.
-- **Próximos passos:** (0) os dois itens acima e refazer o zip como 0.2.0; (1) preparar US e EU com esse pacote; (2) `full.sh` em cada uma, a EU com o PC livre; (3) trocar o binário do pacote de teste do usuário (`input/GabrielRecomp-game.vhbin`, `BUILD` e `EXE_HASH` em `playtest.py`, `inputs.json`, LEIA-ME); (4) preencher as lacunas `{{...}}` de `dist/RELEASE-NOTES-v0.1.4.md`; (5) do usuário: ouvir a música e o som, ver sombras e arma, e autorizar push, tag e release. Opcional: varrer as 90 salas no binário EU final, ~70 min.
+- **Próximos passos:** (0) os dois itens acima e refazer o zip como 0.2.0; (1) preparar US e EU com esse pacote; (2) `full.sh` em cada uma, a EU com o PC livre; (3) trocar o binário do pacote de teste do usuário (`input/GabrielRecomp-game.vhbin`, `BUILD` e `EXE_HASH` em `playtest.py`, `inputs.json`, LEIA-ME); (4) preencher as lacunas `{{...}}` de `dist/RELEASE-NOTES-v0.1.4.md`; (5) do usuário: ouvir a música e o som, ver sombras e arma, e autorizar push, tag e release; (6) no lançamento, revisar o `README.md` (número da versão, problemas conhecidos e tabela de estado, conforme o que o usuário confirmar) e publicá-lo no `main` junto com a release. Opcional: varrer as 90 salas no binário EU final, ~70 min.
 
 ## Pausa de 21/12 (histórico)
 
@@ -226,5 +226,6 @@ Lançar no RecompLauncher: contrato em `recomplauncher.json` / `context/05-recom
 - Não verificado: build real no PC do mantenedor. Sem tag, ZIP ou release; `main` e `feat` não foram alterados.
 
 ## Regras
+- **Toda release atualiza o `README.md` do repositório** (pedido do usuário, 23/12). O README do `main` é o que o público lê; se só a release mudar, ele fica velho.
 - Não editar AGENTS.md. Sem push/tag/release sem OK do usuário.
 - Não commitar game/ generated/ tools/ build*/ dist/.
