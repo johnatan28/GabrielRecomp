@@ -75,4 +75,36 @@ static inline void vh_wide_fit(float width, float height, int wide, int zoom, fl
     *w = fw * k;
     *h = fh * k;
 }
+
+/* Native 16:9 and the two full-screen quads the title draws without its wide layout:
+ * - the greyscale filter (main menu, pause) copies the whole scene to logical x 0..640, which the wide layout puts
+ *   in the middle 4:3. That leaves a squeezed grey scene with the coloured one showing at both sides: widen by 4/3.
+ * - a movie frame covers the whole surface, so its 4:3 picture is stretched: narrow by 3/4. The title clears the
+ *   surface to black before every movie frame, so the sides stay black.
+ * quad is x0, x1, y0, y1 in surface pixels. Returns the horizontal scale about its centre; 1 leaves it alone. */
+static inline int vh_wide_near(float a, float b)
+{
+    return a - b <= 1.0f && b - a <= 1.0f;          /* false for NaN */
+}
+
+static inline float vh_wide_quad_scale(const float quad[4], float width, float height, int scene_copy, int movie)
+{
+    if (!vh_wide_near(quad[2], 0.0f) || !vh_wide_near(quad[3], height))
+        return 1.0f;
+    if (scene_copy && vh_wide_near(quad[0], width * 0.125f) && vh_wide_near(quad[1], width * 0.875f))
+        return 4.0f / 3.0f;
+    if (movie && vh_wide_near(quad[0], 0.0f) && vh_wide_near(quad[1], width))
+        return 0.75f;
+    return 1.0f;
+}
+
+/* Row 0 (x) of a matrix whose result is divided by row 3 (w) and then moved by `offset`, scaled about `centre`:
+ * x' = centre + scale * (x - centre). */
+static inline void vh_wide_scale_x(float out[4], const float row0[4], const float row3[4], float scale, float centre,
+                                   float offset)
+{
+    int i;
+    for (i = 0; i < 4; ++i)
+        out[i] = scale * row0[i] + (1.0f - scale) * (centre - offset) * row3[i];
+}
 #endif

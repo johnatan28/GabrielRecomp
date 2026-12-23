@@ -1861,6 +1861,52 @@ static unsigned long long s_stat_ffp_draws;
 static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader *vs,
                    ID3D11InputLayout *layout);
 
+static float row_dot(const float *r, const float *v)
+{
+    return r[0] * v[0] + r[1] * v[1] + r[2] * v[2] + r[3] * v[3];
+}
+
+/* Native 16:9: the horizontal scale for a full-screen quad the title laid out for 4:3 (vh_wide_quad_scale), and the
+ * quad's centre in surface pixels. 1 for everything else, and always in the original 4:3 layout. */
+static float wide_quad_scale(const Nv2aSurface *s, const Nv2aBatch *b, float *centre)
+{
+    const Nv2aFfpBatch *f = b->ffp;
+    const Nv2aFfpConstants *k = f->k;
+    const Nv2aTexture *t = b->stages[0];
+    const float width = (float)(s->width / (s->aa_sx ? s->aa_sx : 1));
+    const float height = (float)(s->height / (s->aa_sy ? s->aa_sy : 1));
+    float quad[4] = { 1e9f, -1e9f, 1e9f, -1e9f }, uv[4] = { 1e9f, -1e9f, 1e9f, -1e9f };
+    int movie, copy;
+    uint32_t i;
+
+    if (f->nvertices != 4 || k->ctl[0] || b->state->depth_test_enable || !t || !vh_native_widescreen_active())
+        return 1.0f;
+    movie = t->color == 0x24 || t->color == 0x25;           /* YUV: only the movie player uses it */
+    copy = t->texel_coords && (float)t->width == width && (float)t->height == height && target_find(t->offset);
+    if (!movie && !copy)
+        return 1.0f;
+    for (i = 0; i < 4; i++) {
+        const float *p = f->vertices[i].pos, *a = f->vertices[i].tex[0], *q = k->texmat[0];
+        const float w = row_dot(k->composite + 12, p);
+        const float x = row_dot(k->composite, p) / w + k->vp_off[0];
+        const float y = row_dot(k->composite + 4, p) / w + k->vp_off[1];
+        const float u = k->texmat_enable[0] ? row_dot(q, a) : a[0];
+        const float v = k->texmat_enable[0] ? row_dot(q + 4, a) : a[1];
+        if (x < quad[0]) quad[0] = x;
+        if (x > quad[1]) quad[1] = x;
+        if (y < quad[2]) quad[2] = y;
+        if (y > quad[3]) quad[3] = y;
+        if (u < uv[0]) uv[0] = u;
+        if (u > uv[1]) uv[1] = u;
+        if (v < uv[2]) uv[2] = v;
+        if (v > uv[3]) uv[3] = v;
+    }
+    copy = copy && vh_wide_near(uv[0], 0.0f) && vh_wide_near(uv[1], width) && vh_wide_near(uv[2], 0.0f) &&
+           vh_wide_near(uv[3], height);
+    *centre = (quad[0] + quad[1]) * 0.5f;
+    return vh_wide_quad_scale(quad, width, height, copy, movie);
+}
+
 static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
 {
     const Nv2aFfpBatch *f = b->ffp;
@@ -1868,6 +1914,7 @@ static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
     UINT vbytes = f->nvertices * (UINT)sizeof(Nv2aFfpVertex);
     UINT ibytes = f->nindices * 4u;
     UINT vo, io, stride = sizeof(Nv2aFfpVertex);
+    float centre = 0.0f, scale = wide_quad_scale(s, b, &centre);
 
     if (!s_ffp_vs || vbytes > FFP_VB_BYTES || ibytes > FFP_IB_BYTES)
         return;
@@ -1877,6 +1924,9 @@ static void draw_ffp(const Nv2aSurface *s, const Nv2aBatch *b)
                                        D3D11_MAP_WRITE_DISCARD, 0, &m)))
         return;
     memcpy(m.pData, f->k, sizeof *f->k);
+    if (scale != 1.0f)
+        vh_wide_scale_x(((Nv2aFfpConstants *)m.pData)->composite, f->k->composite, f->k->composite + 12, scale,
+                        centre, f->k->vp_off[0]);
     ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_ffp_cb, 0);
     vo = vb_put(s_ffp_vb, &s_ffp_vb_pos, FFP_VB_BYTES, f->vertices, vbytes);
     io = vb_put(s_ffp_ib, &s_ffp_ib_pos, FFP_IB_BYTES, f->indices, ibytes);
