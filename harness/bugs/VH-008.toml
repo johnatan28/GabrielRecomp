@@ -59,6 +59,12 @@ background both times; Windows favours the one in front, so a player saw less th
 With the PC idle 1 % of the frames of a fight are over 17.7 ms (22221556-fpA). The title asks for interval 0 at every swap, so menus and pause above 60 fps
 are its own doing; RECOMP_FLIP_PACING=1 held nothing (22221833-fpB).
 """
+evidence_2026_12_23 = """
+The "sometimes freezes" of the 2026-12-07 report has a cause that fits: VH-016. With that race forced and the one-CPU gate off, 23133521-hyr-g0 froze
+for good on the blow that empties Hyde's life bar, so the cutscene never started; with the gate, 23134227-hyr-g1 played it and went on to mission 1.
+The stutter itself, measured again on the fixed build at 4x in fullscreen (23131940-g17b): roof 59.1-60.0 fps with one pause of 150 ms, train
+60.0 fps with one of 233 ms, the loading pauses described above.
+"""
 
 [[history]]
 at = "2026-12-22T20:57:55+00:00"

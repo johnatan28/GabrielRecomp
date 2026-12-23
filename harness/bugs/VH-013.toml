@@ -1,6 +1,6 @@
 id = "VH-013"
 title = "Possible stall or crash when jumping to the chandelier in act one"
-status = "open"
+status = "fix-unverified"
 area = "kernel"
 reported = "2026-12-17"
 reported_by = "RecompLauncher player reports (public)"
@@ -8,6 +8,12 @@ needs_human = true
 symptom = "RecompLauncher v0.1.3 report: the game hangs or stutters when the player tries to jump onto the chandelier in the first act. Public text does not differentiate a freeze, crash, or temporary stall."
 repro_scenario = ""
 repro_gap = "Get the attached log and match exact checkpoint and jump input. Do not assign this to the Hyde fight crash (VH-003) without a matching crash signature."
+evidence_2026_12_23_freeze = """
+A cause that fits the word "hangs" and the place: VH-016. With that race forced (lab build race1, 100 us) and the one-CPU gate off,
+23132540-lzr-g0 lost the update 110 s into the run, played on normally, made the jump, landed on the far gallery and froze on a black screen
+on the way to the next cutscene, the first point of the level where the game stops every sound. With the gate on, 23132856-lzr-g1 made the
+same jump and went on. Not proven for the player's own case: his log was never seen, and VH-016 can strike at any scene change.
+"""
 evidence_2026_12_22 = """
 Place identified, not reproduced: the first playable room, M00/ND_R02 (New Game, control about 105 s after launch), has the hanging
 chandelier (ND_CHANDELIER) and the script zones grapple_zone_straight and grapple_zone_swing ("Hold Aim, then press the Check button to
@@ -33,3 +39,9 @@ recorded walk stopped short of the grapple point there, so the swing itself was 
 A GPU taken away by its driver freezes the picture while the game goes on, and up to 0.1.3 the log did not say so. It does now ("Present
 failed ..."), so a new report of this freeze can be told apart from a stutter. The frame rate fixes of VH-012 may also be what this report needs.
 """
+
+[[history]]
+at = "2026-12-23T16:35:10+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "VH-016 (fixed in 4e447a7) froze the game at this very place: black screen on the way to the cutscene after the jump (23132540-lzr-g0, race forced, gate off); with the gate the same jump goes through (23132856-lzr-g1). The player's own log was never seen"

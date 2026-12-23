@@ -1,6 +1,6 @@
 id = "VH-016"
 title = "The picture freezes for ever while the music goes on (lost update in DirectSound's voice counter)"
-status = "open"
+status = "fix-unverified"
 area = "kernel"
 reported = "2026-12-23"
 reported_by = "lab run, room tour of the 0.2.0 package"
@@ -19,6 +19,8 @@ evidence = [
   "cause shown on the live process: writing 0 to the counter freed all 12 voices within 0.5 s and the game went on by itself (gcure.txt)",
   "the counter is a plain inc/dec at 16 places, all at raised IRQL (EU/AU 0x001E3814-0x001E7C3C). The console's one CPU keeps the DPC (0x001E39D8) out of them. Here the DPC runs on the timer thread, and the toolkit's one-CPU gate (RECOMP_DISPATCH_GATE) was off",
   "forced, two runs each way (lab build race1: the 16 places hold their value for 100 us): gate off 23130058-race-g0 and 23130741-rac2-g0 froze in the alley fight at 68 and 67 s; gate on 23130308-race-g1 and 23130531-rac2-g1 played it to the end, counter back to 0 every time",
+  "forced at two places players named: the chandelier (VH-013) froze on a black screen after the jump (23132540-lzr-g0) and the Hyde fight on the blow that empties his life bar, before the cutscene (23133521-hyr-g0). With the gate both went through (23132856-lzr-g1; 23134227-hyr-g1, on to mission 1). In all: 4 of 4 froze without it, 0 of 4 with it",
+  "the fixed build without the forced race, 4x fullscreen, Hyde to mission 1: 23131940-g17b (89f3fab6397ff9ef), 59.1-60.0 fps, no audio underrun, the same two loading pauses as 23122323-fin-eu before it",
 ]
 
 # Working theory. Mark it as a hypothesis until a run or an address proves it.
@@ -33,3 +35,9 @@ repro_scenario = ""
 # Machine-checkable detectors added to the repro scenario's checks when verifying this bug.
 [[detector]]
 id = "no_hang"
+
+[[history]]
+at = "2026-12-23T16:35:09+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "one-CPU gate on by default since 4e447a7; forced race froze 3 of 3 runs without it and 0 of 3 with it"

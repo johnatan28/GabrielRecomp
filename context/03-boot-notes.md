@@ -449,6 +449,7 @@ Writing 0 to the counter in the frozen process freed all the voices at once and 
 
 Fix: `RECOMP_DISPATCH_GATE=1`, the toolkit's one-CPU gate, is now a launch default. `RECOMP_GUEST_LOCK` does not cover this: it orders the guest's
 threads among themselves, and a DPC never takes it. To force the race, hold each of the 16 values for 100 us between the read and the write: with the
-gate off the alley fight froze in about 67 s, twice out of two; with it on the counter always came back to 0.
+gate off the game froze four times out of four (the alley fight twice, the scene after the chandelier jump, the blow that ends the Hyde fight); with it
+on the counter always came back to 0 and all four went through. The lost update itself shows nothing: the freeze comes later, at the next forced stop.
 
 The three `cli`/`sti` pairs in the image need nothing: a boot-time code patch, an IDT setter nobody calls, and a consistent read of the USB frame clock.
