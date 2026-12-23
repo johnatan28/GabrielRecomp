@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Version 0.1.4 changes the music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, and stutter, mainly on a busy PC. The fixes already in 0.1.3 for the crash and the music-loading loop around the Hyde fight, and for the line along the frame edges, now have test runs behind them. All of this was measured in test runs, but players have not confirmed it yet. Two reports are still open because they could not be reproduced: a freeze or stutter at the chandelier in the first level, and the selected weapon not being highlighted. Native 16:9 and the Spanish option (Europe/Australia disc) are experimental. A full playthrough is not verified for any copy. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Version 0.2.0 changes the frame rate in fights and in fullscreen, the music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, and stutter, mainly on a busy PC. The fixes already in 0.1.3 for the crash and the music-loading loop around the Hyde fight, and for the line along the frame edges, now have test runs behind them. All of this was measured in test runs, but players have not confirmed it yet. Two reports are still open because they could not be reproduced: a freeze or stutter at the chandelier in the first level, and the selected weapon not being highlighted. Native 16:9 and the Spanish option (Europe/Australia disc) are experimental. A full playthrough is not verified for any copy. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
@@ -197,7 +197,11 @@ build\Release\GabrielRecomp.exe
 | `VH_SCALE=2` | internal resolution ×2 (1–4; 1 = original 640×480) |
 | `VH_VSYNC=1` | present with vsync |
 | `VH_ASPECT=native` | experimental title-native 16:9 with the D3D11 presenter; also available in the options window. Original 4:3 remains the default. Gameplay, HUD and movies still need visual validation. |
-| `VH_READBACK=nonblocking` | experimental: keep the last completed guest framebuffer instead of blocking on a busy staging copy; default readback is unchanged. The ten-second stats report readback and presentation times separately. |
+| `VH_READBACK=wait` | wait for the frame's copy into guest memory, as up to 0.1.3. By default a copy the GPU has not reached is skipped until it has. `sync` copies the current frame at once |
+| `VH_FRAME_QUEUE=1` | frames that may wait for the GPU (1–3, default 2): fewer answers the pad sooner, more hides uneven frames |
+| `VH_GPU=default` | on a PC with two GPUs, take the one Windows hands out instead of the fast one; `warp` = Microsoft's software renderer, to compare pictures |
+| `VH_GPU_TIME=1` | add the GPU's time and the frames in its queue to the ten-second stats |
+| `VH_D3D_DEBUG=1` | log Direct3D validation messages (needs the Windows optional feature *Graphics Tools*) |
 | `VH_PRESENT=toolkit` | let the toolkit window present instead of the renderer's swap chain |
 | `VH_RENDERER=cpu` | toolkit CPU rasteriser instead of Direct3D 11 (slow, for comparison) |
 | `VH_NO_RC=1` | skip the register combiners (stage 0 × diffuse), for comparison |

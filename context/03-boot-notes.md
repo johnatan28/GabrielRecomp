@@ -403,3 +403,20 @@ be last); the counter `offscreen-last flips` on the fps line says it has not hap
 Open: user reports background audio crackle and flickering shadows in mission 1 -- the APU's
 output WAV (RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved; not
 reproduced.
+
+## How frames reach the screen: three buffers, no wait for the copy — 2026-12-23
+
+Player reports say the frame rate drops in the second level (VH-012). Every lab run until now was windowed and set
+`VH_READBACK=nonblocking`, which players do not get. Three things in `d3d11_backend.c` changed:
+
+- **Three back buffers instead of two.** With a flip-model swap chain the screen holds one buffer for a whole refresh. With two, the
+  only free one is that buffer, so a frame that misses a refresh waits for the next, `VSync` off or not. Fullscreen at 60 Hz with a
+  GPU at ~20 ms per frame: 30.0 fps with two, 48 with three.
+- **A busy copy is skipped, not waited for** (`VH_READBACK=wait` brings the wait back). The copy into guest memory only serves dumps
+  and guest code that reads the frame.
+- **At most two frames queue for the GPU** (`VH_FRAME_QUEUE`). The wait used to cap that by accident; without it Windows allows
+  three, which measured the same speed and one more frame of lag.
+
+Lab aids that came with it: `VH_GPU=warp` draws with Microsoft's software renderer (a second opinion on the picture; the village gate
+matched the RTX within 0.7/255 on average), `VH_D3D_DEBUG=1` logs the runtime's validation (none in the menu and the village; a wrong
+call put in on purpose was reported), and the log now names the GPU, its driver and a lost device.

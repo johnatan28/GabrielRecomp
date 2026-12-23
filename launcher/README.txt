@@ -50,9 +50,9 @@ To uninstall, delete this folder.
 
 Known problems in this version
 ------------------------------
-- Changed in 0.1.4 and measured in test runs, but not confirmed by players yet: music and sound levels, moving
-  shadows, the dark 3D weapon previews in the inventory, and stutter, mainly when other programs keep the PC
-  busy. Please report what you see and hear.
+- Changed in 0.2.0 and measured in test runs, but not confirmed by players yet: frame rate in fights and in
+  fullscreen, music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, and stutter,
+  mainly when other programs keep the PC busy. Please report what you see and hear.
 - Fixed in 0.1.3 and now measured in test runs, also not confirmed by players: the crash and the music-loading
   loop around the Hyde fight, and the line along the frame edges.
 - Still open, because they could not be reproduced: a freeze or stutter at the chandelier in the first level, and

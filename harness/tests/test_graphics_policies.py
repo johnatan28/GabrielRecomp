@@ -15,7 +15,7 @@ class GraphicsPolicies(unittest.TestCase):
             self.skipTest("MSVC (vcvars64.bat) not found")
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as directory:
             tmp = Path(directory)
-            for name in ("readback_policy_test", "raster_policy_test", "widescreen_test"):
+            for name in ("readback_policy_test", "device_policy_test", "raster_policy_test", "widescreen_test"):
                 with self.subTest(name=name):
                     source = ROOT / "harness" / "tests" / (name + ".c")
                     exe = tmp / (name + ".exe")

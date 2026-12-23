@@ -20,17 +20,22 @@
  *     a flip-model swap chain of ours on the toolkit's window
  *     (RECOMP_FB_WINDOW; the window keeps keys, title and dumps and stops
  *     drawing), scaled and letterboxed on the GPU.
- *   - The same surface is copied back into guest memory one flip later
- *     (asynchronous: no GPU stall), so frame dumps and any guest code reading
- *     the frame see it. A surface the guest changed behind our back (hash
- *     differs from our last readback) is uploaded on bind.
+ *   - The same surface is copied back into guest memory a flip or more later
+ *     (never waiting for the GPU: a busy copy is retried at the next flip),
+ *     so frame dumps and any guest code reading the frame see it. A surface
+ *     the guest changed behind our back (hash differs from our last readback)
+ *     is uploaded on bind.
  *   - VH_SCALE=N (1-6, default 1 = original 640x480; or VH_RES=720p|1080p|1440p|4k) renders every surface at
  *     N times its size; readback downsamples, uploads upsample.
  *
  * Switches: VH_PRESENT=toolkit leaves presentation to the toolkit window
  * (then the readback is synchronous, as it needs the frame at the flip);
+ * VH_READBACK=wait waits for a busy copy (the only behaviour up to 0.1.3),
  * VH_READBACK=sync forces the synchronous readback; VH_NO_READBACK=1 skips
- * it (diagnostic: guest memory and dumps go stale).
+ * it (diagnostic: guest memory and dumps go stale). VH_GPU=default takes the
+ * adapter Windows hands out instead of the fast one, VH_GPU=warp Microsoft's
+ * software one (a second opinion on the picture); VH_D3D_DEBUG=1 logs what
+ * the runtime's validation says (needs Windows' "Graphics Tools" feature).
  *
  * Everything runs on the executor's poll thread, one call at a time; the
  * device is created lazily on the first call.
@@ -52,7 +57,8 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <d3d11sdklayers.h>
+#include <dxgi1_6.h>
 #include <d3dcompiler.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -61,6 +67,7 @@
 #include <math.h>
 
 #include "nv2a_backend.h"
+#include "vh_device_policy.h"
 #include "vh_readback_policy.h"
 #include "vh_raster_policy.h"
 #include "../vh_widescreen.h"
@@ -398,25 +405,111 @@ static int compile(const char *entry, const char *target, ID3DBlob **out)
     return compile_src(k_hlsl, entry, target, out);
 }
 
-static int device_up(void)
+/* The faster GPU of a machine that has two. NULL when Windows cannot say (before 10 1803) or offers only the software one. */
+static IDXGIAdapter1 *fast_adapter(void)
+{
+    static const GUID iid_factory6 = { 0xc1b6694f, 0xff09, 0x44a9, { 0xb0, 0x3c, 0x77, 0x90, 0x0a, 0x0a, 0x1d, 0x17 } };
+    IDXGIFactory6 *fac = NULL;
+    IDXGIAdapter1 *ad = NULL;
+    DXGI_ADAPTER_DESC1 d;
+
+    if (FAILED(CreateDXGIFactory1(&iid_factory6, (void **)&fac))) return NULL;
+    if (FAILED(IDXGIFactory6_EnumAdapterByGpuPreference(fac, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                        &IID_IDXGIAdapter1, (void **)&ad)))
+        ad = NULL;
+    IDXGIFactory6_Release(fac);
+    if (ad && (FAILED(IDXGIAdapter1_GetDesc1(ad, &d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))) {
+        IDXGIAdapter1_Release(ad);
+        ad = NULL;
+    }
+    return ad;
+}
+
+/* An adapter picked by hand goes with TYPE_UNKNOWN; the last two tries are the one Windows hands out. A runtime without
+ * feature level 11.1 refuses the whole list, hence the second try of each. */
+static HRESULT device_create(UINT flags)
 {
     static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+    int choice = vh_gpu_choice(getenv("VH_GPU")), i;
+    IDXGIAdapter1 *ad = choice == VH_GPU_FAST ? fast_adapter() : NULL;
+    D3D_DRIVER_TYPE type = choice == VH_GPU_WARP ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
+    HRESULT hr = E_FAIL;
+
+    for (i = ad ? 0 : 2; i < 4 && FAILED(hr); i++)
+        hr = D3D11CreateDevice(i < 2 ? (IDXGIAdapter *)ad : NULL, i < 2 ? D3D_DRIVER_TYPE_UNKNOWN : type, NULL, flags,
+                               levels + (i & 1), 2u - (UINT)(i & 1), D3D11_SDK_VERSION, &s_dev, NULL, &s_ctx);
+    if (ad) IDXGIAdapter1_Release(ad);
+    return hr;
+}
+
+/* The GPU and driver a log came from. */
+static void log_adapter(void)
+{
+    IDXGIDevice *dev = NULL;
+    IDXGIAdapter *ad = NULL;
+    DXGI_ADAPTER_DESC d;
+    LARGE_INTEGER v;
+    char name[sizeof d.Description / sizeof d.Description[0] * 3];
+
+    v.QuadPart = 0;
+    if (SUCCEEDED(ID3D11Device_QueryInterface(s_dev, &IID_IDXGIDevice, (void **)&dev))
+        && SUCCEEDED(IDXGIDevice_GetAdapter(dev, &ad)) && SUCCEEDED(IDXGIAdapter_GetDesc(ad, &d))) {
+        IDXGIAdapter_CheckInterfaceSupport(ad, &IID_IDXGIDevice, &v);
+        if (!WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, NULL, NULL))
+            strcpy(name, "?");
+        fprintf(stderr, "[D3D11] GPU: %s (%04X:%04X), driver %u.%u.%u.%u, %u MB\n", name, d.VendorId, d.DeviceId,
+                HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart),
+                (unsigned)(d.DedicatedVideoMemory >> 20));
+    }
+    if (ad) IDXGIAdapter_Release(ad);
+    if (dev) IDXGIDevice_Release(dev);
+}
+
+/* VH_D3D_DEBUG=1: the runtime's validation messages (warnings and worse), the first three of each kind. */
+static ID3D11InfoQueue *s_debug;
+
+static void debug_drain(void)
+{
+    static struct { int id; unsigned n; } seen[64];
+    union { D3D11_MESSAGE m; char raw[4096]; } b;
+    UINT64 i, count;
+
+    if (!s_debug) return;
+    count = ID3D11InfoQueue_GetNumStoredMessages(s_debug);
+    for (i = 0; i < count; i++) {
+        SIZE_T len = sizeof b;
+        int k = 0;
+        if (FAILED(ID3D11InfoQueue_GetMessage(s_debug, i, &b.m, &len)) || b.m.Severity > D3D11_MESSAGE_SEVERITY_WARNING)
+            continue;
+        while (k < 63 && seen[k].n && seen[k].id != (int)b.m.ID) k++;
+        seen[k].id = (int)b.m.ID;
+        if (++seen[k].n <= 3 || seen[k].n % 100000u == 0)
+            fprintf(stderr, "[D3D11] validation %d x%u severity %d: %.*s\n", (int)b.m.ID, seen[k].n, (int)b.m.Severity,
+                    (int)b.m.DescriptionByteLength, b.m.pDescription);
+    }
+    ID3D11InfoQueue_ClearStoredMessages(s_debug);
+}
+
+static int device_up(void)
+{
+    static const GUID iid_info_queue = { 0x6543dbb6, 0x1b48, 0x42f5, { 0xab, 0x82, 0xe9, 0x7e, 0xc7, 0x43, 0x26, 0xf6 } };
     ID3DBlob *vsb = NULL, *psb = NULL;
-    HRESULT hr;
+    HRESULT hr = E_FAIL;
 
     if (s_dev && !s_failed) return 1;
     if (s_failed) return 0;
     s_failed = 1;   /* cleared at the end; any early return leaves it set */
-    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, levels, 2,
-                           D3D11_SDK_VERSION, &s_dev, NULL, &s_ctx);
-    if (FAILED(hr)) {
-        hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, levels + 1, 1,
-                               D3D11_SDK_VERSION, &s_dev, NULL, &s_ctx);
+    if (getenv("VH_D3D_DEBUG")) {
+        hr = device_create(D3D11_CREATE_DEVICE_DEBUG);
+        if (FAILED(hr) || FAILED(ID3D11Device_QueryInterface(s_dev, &iid_info_queue, (void **)&s_debug)))
+            fprintf(stderr, "[D3D11] no validation layer (0x%08lX)\n", (unsigned long)hr);
     }
+    if (FAILED(hr)) hr = device_create(0);
     if (FAILED(hr)) {
         fprintf(stderr, "[D3D11] D3D11CreateDevice failed 0x%08lX\n", (unsigned long)hr);
         return 0;
     }
+    log_adapter();
     if (!compile("vs_main", "vs_5_0", &vsb) || !compile("ps_main", "ps_5_0", &psb))
         return 0;
     ID3D11Device_CreateVertexShader(s_dev, ID3D10Blob_GetBufferPointer(vsb),
@@ -608,7 +701,7 @@ static int device_up(void)
         ID3D11DeviceContext_RSSetState(s_ctx, s_rs);
     }
     s_failed = 0;
-    fprintf(stderr, "[D3D11] NV2A back end up (hardware device, internal scale %ux = %ux%u)\n", s_scale,
+    fprintf(stderr, "[D3D11] NV2A back end up (internal scale %ux = %ux%u)\n", s_scale,
             640u * s_scale, 480u * s_scale);
     return 1;
 }
@@ -784,11 +877,11 @@ static void target_upload(Target *t)
 
 /* ── readback into guest memory ──────────────────────────────────────── */
 
-/* Two staging copies in flight: the flip enqueues a copy of the finished
- * surface and completes the previous flip's, which the GPU is done with by
- * then -- one frame of latency in guest memory and no stall. Completion
- * finds the target by its generation, so a surface recycled meanwhile is
- * simply skipped. */
+/* Two staging copies: the flip completes the last one queued and queues the
+ * finished surface in the other. While the GPU has not reached that copy the
+ * flip leaves both alone (VH_READBACK_SKIP) or waits for it
+ * (VH_READBACK_WAIT). Completion finds the target by its generation, so a
+ * surface recycled meanwhile is simply skipped. */
 typedef struct {
     ID3D11Texture2D *staging;
     UINT w, h;
@@ -882,12 +975,12 @@ static void readback_queue(void *opaque, unsigned slot)
 static void target_readback(Target *t, int mode)
 {
     if (!t || !t->tex) return;
-    if (mode == 2) {
+    if (mode == VH_READBACK_SYNC) {
         readback_enqueue(&s_rb[0], t);
         readback_complete(&s_rb[0], 0);
         return;
     }
-    if (mode == 3) {
+    if (mode == VH_READBACK_SKIP) {
         if (!vh_readback_step(&s_rb_next, readback_try, readback_queue, t))
             ++s_rb_busy_flips;
         return;
@@ -2231,10 +2324,11 @@ static void client_size(UINT *w, UINT *h)
  * usually succeeds on the flip after the first. */
 static int presenter_ready(void)
 {
-    IDXGIDevice *dxdev = NULL;
+    IDXGIDevice1 *dxdev = NULL;
     IDXGIAdapter *ad = NULL;
     IDXGIFactory2 *fac = NULL;
     DXGI_SWAP_CHAIN_DESC1 d;
+    UINT queue = vh_frame_queue(getenv("VH_FRAME_QUEUE"));
     HRESULT hr;
 
     if (s_chain) return 1;
@@ -2255,12 +2349,13 @@ static int presenter_ready(void)
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    d.BufferCount = 2;
+    d.BufferCount = VH_BACK_BUFFERS;
     d.Scaling = DXGI_SCALING_STRETCH;
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    hr = ID3D11Device_QueryInterface(s_dev, &IID_IDXGIDevice, (void **)&dxdev);
-    if (SUCCEEDED(hr)) hr = IDXGIDevice_GetAdapter(dxdev, &ad);
+    hr = ID3D11Device_QueryInterface(s_dev, &IID_IDXGIDevice1, (void **)&dxdev);
+    if (SUCCEEDED(hr)) hr = IDXGIDevice1_SetMaximumFrameLatency(dxdev, queue);
+    if (SUCCEEDED(hr)) hr = IDXGIDevice1_GetAdapter(dxdev, &ad);
     if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory2, (void **)&fac);
     if (SUCCEEDED(hr))
         hr = IDXGIFactory2_CreateSwapChainForHwnd(fac, (IUnknown *)s_dev, s_hwnd, &d, NULL, NULL, &s_chain);
@@ -2271,7 +2366,7 @@ static int presenter_ready(void)
     }
     if (fac) IDXGIFactory2_Release(fac);
     if (ad) IDXGIAdapter_Release(ad);
-    if (dxdev) IDXGIDevice_Release(dxdev);
+    if (dxdev) IDXGIDevice1_Release(dxdev);
     if (FAILED(hr)) {
         fprintf(stderr, "[D3D11] swap chain failed (0x%08lX): the toolkit window presents\n",
                 (unsigned long)hr);
@@ -2280,8 +2375,8 @@ static int presenter_ready(void)
         xbox_FramebufferWindowSetExternal(0);
         return 0;
     }
-    fprintf(stderr, "[D3D11] presenting on the window (%ux%u back buffer, internal %ux, vsync %s)\n",
-            s_bb_w, s_bb_h, s_scale, s_vsync ? "on" : "off");
+    fprintf(stderr, "[D3D11] presenting on the window (%ux%u back buffer, internal %ux, vsync %s, queue %u)\n",
+            s_bb_w, s_bb_h, s_scale, s_vsync ? "on" : "off", queue);
     return 1;
 }
 
@@ -2363,10 +2458,11 @@ static void aspect_init(void)
 
 /* VH_GPU_TIME=1: the GPU's time from the first command of a frame to its last (before Present), from timestamp queries in a
  * ring read a few frames later without waiting. It includes any gap in which the GPU waited for this thread, so it is the
- * GPU's cost only where the frame is GPU-bound. */
+ * GPU's cost only where the frame is GPU-bound. Queue: frames handed over and not finished yet, counted after each Present;
+ * a pad press shows up that many frames later. */
 typedef struct { ID3D11Query *span, *a, *b; int state; } GpuTimer;     /* 0 free, 1 open, 2 closed, result pending */
 static GpuTimer s_gt[6];
-static unsigned s_gt_open, s_gt_read, s_gpu_frames;
+static unsigned s_gt_open, s_gt_read, s_gpu_frames, s_gt_queued, s_gt_looks;
 static double s_gpu_ms;
 
 static void gpu_timer(int begin)
@@ -2408,10 +2504,22 @@ static void gpu_timer(int begin)
         r->state = 0;
         s_gt_read = (s_gt_read + 1) % 6;
     }
+    s_gt_queued += (s_gt_open + 6 - s_gt_read) % 6;
+    s_gt_looks++;
     if (g->state) return;                       /* every slot still in flight: this frame goes unmeasured */
     ID3D11DeviceContext_Begin(s_ctx, (ID3D11Asynchronous *)g->span);
     ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)g->a);
     g->state = 1;
+}
+
+/* The driver can take the GPU away (hang, crash, update). The picture stops there while the game goes on, so the log must say it. */
+static void note_present(HRESULT hr)
+{
+    static int told;
+    if (SUCCEEDED(hr) || told) return;
+    told = 1;
+    fprintf(stderr, "[D3D11] Present failed 0x%08lX, device 0x%08lX: the picture stops here\n",
+            (unsigned long)hr, (unsigned long)ID3D11Device_GetDeviceRemovedReason(s_dev));
 }
 
 static void present_frame(const Target *t)
@@ -2420,6 +2528,7 @@ static void present_frame(const Target *t)
     UINT cw, ch;
     float w, h;
     LONGLONG start;
+    HRESULT hr;
 
     client_size(&cw, &ch);
     if (!cw || !ch) return;                     /* minimised */
@@ -2448,15 +2557,16 @@ static void present_frame(const Target *t)
     gpu_timer(0);
     offset_stats_frame();
     start = qpc();
-    IDXGISwapChain1_Present(s_chain, s_vsync, 0);
+    hr = IDXGISwapChain1_Present(s_chain, s_vsync, 0);
     s_t_dxgi_present += qpc() - start;
+    note_present(hr);
     gpu_timer(1);
     ++s_dxgi_present_calls;
 }
 
 static void be_present_sync(void)
 {
-    static int rb_mode = -1;            /* 0 none, 1 async, 2 sync, 3 experimental nonblocking */
+    static int rb_mode = -1;
     LONGLONG t0 = qpc(), section;
     int own, mode;
     Target *t = s_last_screen ? s_last_screen : s_last_drawn;
@@ -2464,21 +2574,17 @@ static void be_present_sync(void)
         s_stat_offscreen_flips++;
 
     if (!s_dev || s_failed || !t) return;
-    if (rb_mode < 0) {
-        const char *e = getenv("VH_READBACK");
-        rb_mode = getenv("VH_NO_READBACK") ? 0 : (e && !strcmp(e, "sync")) ? 2 : 1;
-        if (rb_mode == 1 && e && !strcmp(e, "nonblocking")) rb_mode = 3;
-    }
+    if (rb_mode < 0)
+        rb_mode = vh_readback_mode(getenv("VH_READBACK"), getenv("VH_NO_READBACK") != NULL);
     own = presenter_ready();
     mode = rb_mode;
-    if (!own && mode == 3) {
-        /* Discard old copies before the toolkit displays current guest memory. */
+    if (!own && mode != VH_READBACK_OFF) {
+        /* The toolkit window shows guest memory now: this frame, not an older copy still in flight. */
         s_rb[0].pending = s_rb[1].pending = 0;
         s_rb_next = 0;
+        mode = VH_READBACK_SYNC;
     }
-    if (!own && (mode == 1 || mode == 3))
-        mode = 2;                       /* the toolkit window shows guest memory now */
-    if (mode) {
+    if (mode != VH_READBACK_OFF) {
         section = qpc();
         target_readback(t, mode);
         s_t_readback += qpc() - section;
@@ -2562,6 +2668,7 @@ static void be_flip(void)
     DWORD now = GetTickCount();
     s_stat_flips++;
     s_tex_epoch++;
+    debug_drain();
     hitch_check(qpc());
     if (!t0) t0 = now;
     if (now - t0 >= 10000) {
@@ -2572,7 +2679,7 @@ static void be_flip(void)
         fprintf(stderr, "[D3D11] %.1f fps, %llu draws, %llu tris, %llu clears in %.1f s"
                 " | rc %llu ffp %llu vsh %llu (progs %ld, failed %ld) | offscreen-last flips %llu | tex new %llu changed %llu | per frame ms: draw %.2f (tex %.2f) clear %.2f sync %.2f | readback %.2f present %.2f busy flips %u"
                 " | dxgi present %.2f calls %u"
-                " | ps spec %llu (built %ld, failed %ld) | gpu %.2f ms in %u frames\n",
+                " | ps spec %llu (built %ld, failed %ld) | gpu %.2f ms in %u frames, queue %.2f\n",
                 s_stat_flips * 1000.0 / (now - t0), s_stat_draws, s_stat_tris, s_stat_clears,
                 (now - t0) / 1000.0, s_stat_rc_draws, s_stat_ffp_draws, s_stat_vsh_draws,
                 (long)s_vsh_built, (long)s_vsh_failed, s_stat_offscreen_flips, s_stat_tex_new, s_stat_tex_changed,
@@ -2580,7 +2687,8 @@ static void be_flip(void)
                 s_t_readback * ms, s_t_present * ms, s_rb_busy_flips,
                 s_t_dxgi_present * ms, s_dxgi_present_calls,
                 s_stat_spec_draws, (long)s_spec_built, (long)s_spec_failed,
-                s_gpu_frames ? s_gpu_ms / s_gpu_frames : 0.0, s_gpu_frames);
+                s_gpu_frames ? s_gpu_ms / s_gpu_frames : 0.0, s_gpu_frames,
+                s_gt_looks ? (double)s_gt_queued / s_gt_looks : 0.0);
         s_stat_ffp_draws = s_stat_vsh_draws = s_stat_offscreen_flips = s_stat_tex_new = s_stat_tex_changed = 0;
         s_stat_flips = s_stat_draws = s_stat_tris = s_stat_clears = 0;
         s_t_draw = s_t_tex = s_t_sync = s_t_clear = 0;
@@ -2589,6 +2697,7 @@ static void be_flip(void)
         s_dxgi_present_calls = 0;
         s_stat_spec_draws = 0;
         s_gpu_ms = 0; s_gpu_frames = 0;
+        s_gt_queued = s_gt_looks = 0;
         s_rb_busy_flips = 0;
         s_stat_rc_draws = 0;
         hitch_reset_snapshots();
