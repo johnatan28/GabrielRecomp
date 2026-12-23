@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Known problems: no music yet (ambience and effects play), sound quality below the console, flickering shadows, some cutscenes stutter, and some can glitch or freeze, including a Hyde cutscene, and some items after the boss (including the 3D weapon preview in the inventory) look very dark. Fixes for a possible crash about 20 seconds after the Hyde fight, a music-loading loop after the Hyde fight, a buggy line along the frame edges, solid black ground shadows at 2x internal scale (a workaround keeps small render targets, such as the 126x126 shadow map, at 1x), and menu-audio pausing in the pickers and during installation are in this release but not yet confirmed in play. The Spanish option (Europe/Australia disc) is experimental; the maintainer saw Spanish text and voice in one test, and a full playthrough is not verified. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Version 0.1.4 changes the music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, the line along the frame edges, stutter on a busy PC, and the crash and the music-loading loop around the Hyde fight. These changes were measured in test runs, but players have not confirmed them yet. Two reports are still open because they could not be reproduced: a freeze or stutter at the chandelier in the first level, and the selected weapon not being highlighted. Native 16:9 and the Spanish option (Europe/Australia disc) are experimental. A full playthrough is not verified for any copy. Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
@@ -65,7 +65,7 @@ You will need:
 
 **On its own:** download `GabrielRecomp-vX.Y.Z-windows-x64.zip` from [Releases](https://github.com/johnatan28/GabrielRecomp/releases/latest), extract it anywhere you can write to, start `GabrielRecomp.exe`, choose your disc image or folder and press **Install**. The game is built on your PC from your copy (a one-time step that can take a while; nothing is downloaded), then **Play**. Everything stays in the `recompdata` folder beside the exe. The download contains no game code or game files.
 
-Options (all off = the original game): resolution 1x–4x of 640×480, wide screens (black bars, blurred sides, zoom or stretch), VSync and fullscreen (F11 / Alt+Enter in game). The fireplace ambience and menu sounds are optional and off by default. Game language: experimental Spanish for the Europe/Australia disc.
+Options (all off = the original game): resolution 1x–4x of 640×480, wide screens (black bars, blurred sides, zoom, stretch or experimental native 16:9), VSync and fullscreen (F11 / Alt+Enter in game). The fireplace ambience and menu sounds are optional and off by default. Game language: experimental Spanish for the Europe/Australia disc.
 
 ---
 
@@ -80,7 +80,7 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
 | ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; gameplay ~58 fps (60 Hz vsync) at 1× and 2× (CPU rasteriser: ~4) | ✅ Done |
-| 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music ⬜), controller mapping, saves (one data folder ✅) | 🟡 In progress |
+| 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music plays, balance against the console not confirmed), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
 | 🏰 | **7** | Playable start-to-finish + extras: native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1, v0.1.2 and v0.1.3 ✅, RecompLauncher listing ✅ | 🟡 In progress |
@@ -97,7 +97,7 @@ Every monster Gabriel faces is a piece of the Xbox that has to be slain — reim
 |:-:|---|---|---|:-:|
 | 🧛 | **Count Dracula** | Direct3D 8 / NV2A (`D3D`, `D3DX`, `XGRPH` sections, `.psh`/`.vsh` shaders) | XDK D3D lifted as-is; NV2A pushbuffer executed by the toolkit, drawn by our **D3D11 renderer** (register combiners in a pixel shader) | 🟡 gameplay renders with combiners + fog |
 | 🧟 | **Frankenstein's Monster** | Xbox kernel (159 imports: memory, files, threads, crypto, HAL) | Stitch every import onto Win32 | 🟡 159/159 bridged |
-| 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | 🟡 ambience + effects; no music yet |
+| 🐺 | **The Wolf Man** | DirectSound + DSP (`DSOUND`, `DOLBY`, `xbxDSP1.bin`) | Software mixer, ADPCM, streams, effects image | 🟡 ambience, effects and music; balance not confirmed |
 | 🧪 | **Mr. Hyde** | x87 FPU stack, SSE/MMX inside game code | Lift faithfully, precision included | 🟡 lifted; runs in gameplay |
 | 🦇 | **The Brides** (Aleera, Marishka, Verona) | XMV movies (`XMV` section, 14 `.xmv` files) | Decode Xbox Media Video onto a texture | ✅ intro plays |
 | 🔧 | **Igor** | XAPI: controllers, saves, `XPP` peripheral code | Pads through XInput/SDL, saves under one data folder | 🟡 USB pad model wired; saves in one data folder |
