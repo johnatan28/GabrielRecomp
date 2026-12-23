@@ -21,3 +21,9 @@ The reported version itself, v0.1.3 (exe e329cca4b17ca132), beside build 253d3ae
 22231818-n11j): the selected name peaks at 208/255 and the other owned one at 113 in both. So the highlight is there in v0.1.3.
 HYPOTHESIS, to ask the reporter: in v0.1.3 the preview of the selected weapon is black (VH-010), which could be what "not highlighted" meant.
 """
+evidence_2026_12_23 = """
+The report came from a Radeon RX 6650 XT, so the picture was checked on a second Direct3D implementation, Microsoft's software renderer: same pad
+script (White held, then right), 1x (logs/lab/20261223). The new build matches the RTX picture within 0.7/255 on average and shows the same
+highlight (23095709-warp1 against 23095851-rtx1). So does v0.1.3's back end on the software renderer (23100131-w013). Direct3D's validation reports
+nothing on this route (23095405-dbg1). The highlight does not depend on something only NVIDIA does; a Radeon was not tested.
+"""

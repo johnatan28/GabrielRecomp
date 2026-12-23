@@ -22,3 +22,14 @@ times. He climbed, grappled the chandelier, swung, landed on the far gallery and
 hang, no crash, exit 0. The only pause over 60 ms in play is the same one as above (216 ms, nothing drawn). So the report did not reproduce in its own
 version either. One crossing, EU/AU disc, one PC.
 """
+evidence_2026_12_23 = """
+Two more ideas tested, EU/AU, same save and pad steps (logs/lab/20261223). The report came from a Radeon RX 6650 XT; no Radeon was available.
+Low frame rate: with the GPU loaded until the game ran at 26-28 fps, the swing keeps its period (2310 ms against 2280 at 60 fps) and reach, and
+a jump 184 ms before the far end lands on the far gallery, saves and starts the cutscene (23112738-lzlow2). The same jump sent at the recorded time
+instead of the recorded phase falls to the ground floor (23112227-lzlow): a missed jump, not a hang. At 60 fps the crossing works on build
+8569ff6bf7379854 too (23111827-lz2).
+Another Direct3D implementation: on Microsoft's software renderer the cathedral draws correctly with no validation message and no crash; the
+recorded walk stopped short of the grapple point there, so the swing itself was not tested on it (23113137-lzwarp).
+A GPU taken away by its driver freezes the picture while the game goes on, and up to 0.1.3 the log did not say so. It does now ("Present
+failed ..."), so a new report of this freeze can be told apart from a stutter. The frame rate fixes of VH-012 may also be what this report needs.
+"""

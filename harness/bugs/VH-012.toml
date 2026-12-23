@@ -36,7 +36,7 @@ Skipping alone let three frames queue instead of two, one more frame of lag at t
 (23102802-qwait31, 23102927-qskip31, 23103050-qskip21).
 Together with the shaders of 2026-12-22, alley fight (second level), 4x, fullscreen at 60 Hz, same pad script, runs interleaved: the v0.1.3 back
 end drops to 30.0-32.4 and 44.8 fps (23105955-al-v013gpu-1, 23110412-al-v013gpu-2); the new one stays at 58.1-60.0 (23110204-al-fix16-1,
-23110620-al-fix16-2, build 8569ff6bf7379854). On Microsoft's software renderer, 1x, village gate: 12.4-12.7 fps against 59.7-60.0 (w013, warp1).
+23110620-al-fix16-2, build 8569ff6bf7379854). On Microsoft's software renderer, 1x, village gate: 12.4-12.7 fps against 59.7-60.0 (23100131-w013, 23095709-warp1).
 Measured on one PC (RTX 2070 SUPER). The v0.1.3 reports come from Radeon cards, which were not tested.
 """
 

@@ -420,3 +420,13 @@ Player reports say the frame rate drops in the second level (VH-012). Every lab 
 Lab aids that came with it: `VH_GPU=warp` draws with Microsoft's software renderer (a second opinion on the picture; the village gate
 matched the RTX within 0.7/255 on average), `VH_D3D_DEBUG=1` logs the runtime's validation (none in the menu and the village; a wrong
 call put in on purpose was reported), and the log now names the GPU, its driver and a lost device.
+
+## The executor drops points and lines, and this title loses nothing by it — 2026-12-23
+
+`nv2a_pb_exec.c` draws triangles, strips, fans and quads; primitive types 1–4 fall through its switches. Counted per type on the EU/AU disc:
+the alley fight sends none, the cathedral (save to the chandelier crossing) sends one line strip per frame in some scenes, always the same:
+90 vertices, fixed function, opaque, width 1. Its vertices are a unit wire sphere, three circles of 30 in red, green and blue, and its
+modelview has a zero 3x3 part, so every vertex lands on one point. It is a developers' gizmo switched off by scale, invisible on the console too.
+
+Drawing lines as thin rectangles worked in the lab (the triangle clipper needs no change: a constant screen offset is linear in clip space)
+and showed nothing new, so it is not in the build. If a scene turns up with a line whose vertices differ, start from there.
