@@ -481,3 +481,12 @@ both). The generated code did not change, so neither did its hashes. Tests: `har
 
 Measuring on a PC in use: a comparison between runs means little, because a browser tab or another game moves the numbers more than the change does.
 Switch the behaviour every few seconds inside one run and count per phase.
+
+## A click for every late wake-up: the sound thread's priority — 2026-12-23
+
+The APU frame thread makes the sound a few milliseconds ahead of the device. At normal priority a busy PC woke it later than that and the device ran
+dry: `[XA2] underrun`, a click. The count follows the load of the PC: none on the Hyde route with the PC free, 78 with 16 busy processes.
+
+`RECOMP_APU_PRIO=15` (time-critical, now set by the exe) ends it. Switched every 4 s inside one run under that load plus a compiler, 36 phases each: 111 underruns at
+normal, none at 15 (`au1a`); none in the 69 phases of the next run (`au1b`). Frame times did not change. The thread takes 5-10 % of one core and sleeps
+between frames. The vblank threads got the same treatment before (`RECOMP_VBLANK_PRIO`).

@@ -16,6 +16,7 @@ class LaunchDefaults(unittest.TestCase):
             "RECOMP_GUEST_LOCK": "1",            # VH-007
             "RECOMP_DISPATCH_GATE": "1",         # VH-016: a DPC beside the game's thread lost an update and hung the game
             "RECOMP_VBLANK_PRIO": "15",          # VH-008
+            "RECOMP_APU_PRIO": "15",             # VH-008: a busy PC woke the sound thread late, a click each time
             "RECOMP_STRIP_ALT_WINDING": "1",     # VH-010
         }.items():
             self.assertEqual(got.get(name), value, name)

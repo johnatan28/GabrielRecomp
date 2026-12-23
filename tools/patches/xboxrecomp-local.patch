@@ -1,3 +1,36 @@
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index 8ae9b20..ad949e2 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -1289,10 +1289,28 @@ static void apu_frame_gap_check(MCPXAPUState *d, ApuFrameGap *g, int64_t now_us)
+     g->full0 = d->pace_full_asks;
+ }
+ 
++/* RECOMP_APU_PRIO: the Win32 priority of the frame thread. 15 is
++ * THREAD_PRIORITY_TIME_CRITICAL. Unset or 0 leaves it at normal, where a busy
++ * PC wakes it later than the device queue lasts, and each time is a click. It
++ * sleeps between frames, so the level takes little from the rest of the PC. */
++static void apu_frame_thread_prio(void)
++{
++#ifdef _WIN32
++    const char *e = getenv("RECOMP_APU_PRIO");
++    int prio = e ? atoi(e) : 0;
++
++    if (prio)
++        fprintf(stderr, "[APU] frame thread priority %d%s\n", prio,
++                SetThreadPriority(GetCurrentThread(), prio) ? "" : " refused");
++#endif
++}
++
+ static void *mcpx_apu_frame_thread(void *arg)
+ {
+     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
+     ApuFrameGap gap = { 0 };
++
++    apu_frame_thread_prio();
+     qemu_mutex_lock(&d->lock);
+ 
+     while (!qatomic_read(&d->exiting)) {
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
 index bd36f2a..e232b1f 100644
 --- a/src/apu/apu_dsp.c

@@ -74,6 +74,11 @@ leaves 0.16 ms of the wait and did as well as no wait at all.
 What is left in the roof is one pause of 130-150 ms near its start, the title's own work at a scene change: about half of it is a mutex taken and released
 tens of thousands of times (sub_000F9BF8 / sub_000F995B; 230,000-250,000 kernel calls in those ten seconds against 45,000), each a system call here.
 The DES-like routine is not in it (23151607-save2, 123 samples).
+Sound on a busy PC: the thread that makes it ran at normal priority and woke later than the queue lasts, a click each time ("[XA2] underrun"). With 16
+busy processes, a compiler running beside them, and its priority switched every 4 s inside one run (23152712-au1a, 36 phases each): 111 underruns at normal, 0 at time-critical, the
+same frame times. Again at time-critical only (23153402-au1b): 0 in 69 phases. RECOMP_APU_PRIO=15 is now the default of the exe.
+The two forms of the KickOff change compared under that load in the same run: 53 long frames a minute answering at the next command, 57 not waiting at
+all. Answering is enough; the generated code stays as it was.
 """
 
 [[history]]
