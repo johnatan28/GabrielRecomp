@@ -159,7 +159,8 @@ static const char *k_hlsl =
 typedef struct {
     float    inv_rt[2], aa[2];
     float    zscale_inv, alpha_ref;
-    uint32_t alpha_func, pad0;
+    uint32_t alpha_func;
+    float    edge;              /* screen positions in (0, edge] are the surface's left or top edge */
     uint32_t cicw[8], aicw[8], cocw[8], aocw[8], f0[8], f1[8];
     uint32_t final0, final1, final_c0, final_c1;
     uint32_t control, stage_program, fog_color, clip_plane_mode;
@@ -171,10 +172,13 @@ typedef struct {
  * every screen position; snapped, that is exactly +0.5 -- a pixel centre --
  * so a full-screen quad from x = 0 covers column 0. Unsnapped it started at
  * 0.53, column 0 was never drawn, and the frame kept a stale 1-pixel line at
- * its left edge (and the top row likewise). */
+ * its left edge (and the top row likewise).
+ * Above 1x that half pixel is several columns of its own, which such a quad
+ * left uncovered: a thin line of the scene beside the black bars of every
+ * cutscene. edge_snap() puts what starts there on the edge itself. */
 static const char *k_rc_hlsl =
 "cbuffer R : register(b0) {\n"
-"  float2 inv_rt; float2 aa; float zscale_inv; float alpha_ref; uint alpha_func; uint pad0;\n"
+"  float2 inv_rt; float2 aa; float zscale_inv; float alpha_ref; uint alpha_func; float edge;\n"
 "  uint4 cicw[2]; uint4 aicw[2]; uint4 cocw[2]; uint4 aocw[2]; uint4 f0c[2]; uint4 f1c[2];\n"
 "  uint4 fin; uint4 misc; float4 tex_scale[4]; };\n"
 "#ifndef SPEC\n"          /* the generic shader reads the combiner setup per pixel; spec_source() makes it constant */
@@ -197,9 +201,10 @@ static const char *k_rc_hlsl =
 "  float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
 "struct VO { float4 p : SV_Position; float4 c0 : COLOR0; float4 c1 : COLOR1; float fog : TEXCOORD5;\n"
 "  float4 t0 : TEXCOORD6; float4 t1 : TEXCOORD7; float4 t2 : TEXCOORD8; float4 t3 : TEXCOORD9; };\n"
+"float2 edge_snap(float2 p) { return (p > 0.0 && p <= edge) ? 0.0 : p; }\n"
 "VO rc_vs(VI i) {\n"
 "  VO o; float w = (i.rhw > 0.0 && i.rhw < 1e30) ? 1.0 / i.rhw : 1.0;\n"
-"  float2 sp = trunc(i.p.xy * 16.0) / 16.0;\n"
+"  float2 sp = edge_snap(trunc(i.p.xy * 16.0) / 16.0);\n"
 "  float x = sp.x * aa.x * inv_rt.x - 1.0, y = 1.0 - sp.y * aa.y * inv_rt.y;\n"
 "  float z = saturate(i.p.z * zscale_inv);\n"
 "  o.p = float4(x * w, y * w, z * w, w); o.c0 = i.c; o.c1 = i.c1; o.fog = i.fog;\n"
@@ -371,7 +376,7 @@ static const char *k_rc_hlsl =
 "    o.fog = fogf(d); }\n"
 "  float w = clip.w;\n"
 "  float2 scr = (clip.xy / (abs(w) > 1e-30 ? w : 1e-30) + vpoff.xy) * miscf.xy;\n"
-"  scr = trunc(scr * 16.0) / 16.0;\n"
+"  scr = edge_snap(trunc(scr * 16.0) / 16.0);\n"
 "  float sx = scr.x * w, sy = scr.y * w;\n"
 "  o.p = float4(sx * aa.x * inv_rt.x - w, w - sy * aa.y * inv_rt.y, (clip.z + vpoff.z * w) * zscale_inv, w);\n"
 "  o.cd = float2(clip.z, w - 1e-3);\n"
@@ -1921,6 +1926,7 @@ static int rc_bind(const Nv2aSurface *s, const Nv2aBatch *b, ID3D11VertexShader 
     k.zscale_inv = 1.0f / (r->depth_max > 1.0f ? r->depth_max : 16777215.0f);
     k.alpha_func = r->alpha_test_enable ? (r->alpha_func ? r->alpha_func : 0x207) : 0;
     k.alpha_ref = (float)(r->alpha_ref & 0xFF) / 255.0f;
+    k.edge = s_bound_rt->sc > 1 ? 0.5f : 0.0f;
     memcpy(k.cicw, rc->color_icw, sizeof k.cicw);
     memcpy(k.aicw, rc->alpha_icw, sizeof k.aicw);
     memcpy(k.cocw, rc->color_ocw, sizeof k.cocw);

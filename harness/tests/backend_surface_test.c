@@ -70,6 +70,30 @@ static void clear(Nv2aSurface s, uint32_t argb)
     s_be->clear(&s, &r, 0xF3u, argb, 0xFFFFFF00u);
 }
 
+/* A quad through the fixed-function vertex stage, in the title's own pixels: XDK D3D adds 0.53125 to every position. */
+static void quad_ffp(Nv2aSurface s, float x0, float y0, float x1, float y1, uint32_t argb)
+{
+    static const uint32_t index[6] = { 0, 1, 2, 1, 3, 2 };
+    Nv2aRenderState r = state();
+    Nv2aFfpConstants k;
+    Nv2aFfpVertex v[4];
+    Nv2aFfpBatch f;
+    Nv2aCombiner rc;
+    Nv2aBatch b;
+    int i;
+    memset(&k, 0, sizeof k); memset(v, 0, sizeof v); memset(&f, 0, sizeof f); memset(&rc, 0, sizeof rc); memset(&b, 0, sizeof b);
+    for (i = 0; i < 4; i++) {
+        k.composite[i * 5] = 1.0f;
+        v[i].pos[0] = (i & 1) ? x1 : x0; v[i].pos[1] = (i & 2) ? y1 : y0; v[i].pos[3] = 1.0f; v[i].diffuse = argb;
+    }
+    k.vp_off[0] = k.vp_off[1] = 0.53125f;
+    k.misc[0] = k.misc[1] = 1.0f;
+    rc.control = 1; rc.final0 = 0x04; rc.final1 = 0x1400;               /* the diffuse colour, as it is */
+    f.vertices = v; f.nvertices = 4; f.indices = index; f.nindices = 6; f.k = &k;
+    b.count = 6; b.state = &r; b.combiner = &rc; b.ffp = &f;
+    s_be->draw(&s, &b);
+}
+
 static void show(void) { s_present(); s_be->flip(); }
 
 static void pixel(const char *what, uint32_t va, uint32_t pitch, uint32_t x, uint32_t y, uint32_t want)
@@ -114,6 +138,22 @@ int main(int argc, char **argv)
     pixel("cleared half", SCREEN, p, 319, 240, GREY);
     pixel("kept half", SCREEN, p, 320, 240, BLUE);
     pixel("kept half, corner", SCREEN, p, 610, 30, RED);
+
+    /* Half a pixel into the surface is its edge at every scale: a full-screen quad leaves no line at the left or the top,
+     * whether the title took the half pixel off or not, and a quad that starts further in still starts there. */
+    clear(surface(SCREEN, p, 0, 0, 640, 480), GREY);
+    quad_ffp(surface(SCREEN, p, 0, 0, 640, 480), 0, 0, 640, 480, BLUE);
+    show();
+    pixel("left edge", SCREEN, p, 0, 240, BLUE);
+    pixel("top edge", SCREEN, p, 320, 0, BLUE);
+    pixel("right edge", SCREEN, p, 639, 240, BLUE);
+    pixel("bottom edge", SCREEN, p, 320, 479, BLUE);
+    quad_ffp(surface(SCREEN, p, 0, 0, 640, 480), -0.5f, -0.5f, 639.5f, 479.5f, RED);
+    quad_ffp(surface(SCREEN, p, 0, 0, 640, 480), 1, 1, 640, 480, GREEN);
+    show();
+    pixel("left edge, half pixel taken off", SCREEN, p, 0, 240, RED);
+    pixel("top edge, half pixel taken off", SCREEN, p, 320, 0, RED);
+    pixel("one pixel in", SCREEN, p, 2, 2, GREEN);
 
     /* A surface first seen through a small window keeps what was drawn there when the window grows, and takes the rest from
      * guest memory. The shadow maps: cleared whole, drawn one pixel in from the border. */
