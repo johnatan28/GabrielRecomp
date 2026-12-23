@@ -510,3 +510,11 @@ an edge within the first half pixel on the surface's edge above 1x.
 
 What the frame times could not see: the frames were on time, and old. To check a picture that "freezes", compare each picture with the ones before it.
 Tests: `harness/tests/test_backend_surface.py` (the back end on WARP), `pb_clip_test.c`.
+
+## The gate in slices is the title's own effect — 2026-12-23
+
+In the scene before the gate of mission 1 (`M01/TF_R03`), the posts and the rocks behind the red mist look cut into horizontal slices, each moved sideways.
+It is not a defect of the renderer. `sub_00070B50` copies the screen to another buffer and draws it back as a grid of 20 columns by 32 strips, shifted
+by `0.01 * sin(1000 deg * row / 32 + phase)` of the half-size copy, at most 3.2 of its pixels, the sign alternating from column to column. The offset is computed
+once per strip, and the original code stores that one value in the upper and the lower vertex (`fst [esi-8]` at `0x00070DA8`, `fstp [esi-8]` at
+`0x00070DAE`), so neighbouring strips do not meet. The vertices captured in `23203359-cs3` show the same numbers. Higher resolutions make the steps sharper.

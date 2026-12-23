@@ -96,8 +96,14 @@ Fix: a surface is its address, pitch and format; the clip is a scissor, with its
 d3d11_backend.c, current_surface in the toolkit). backend_surface_test.c replays the sequence on WARP: the old frame came back before, the new one stays
 now, at 1x and 4x.
 Same scene with the fix: 23194629-tya, no repeated stretch in the 68 s of the roof; 23195125-trm3, none from the roof to 40 s into mission 1.
-The train: his session loads the next level 5 s after the train appears (76 s in the lab), as when the scene is skipped, and the sound stops there. The log
-has no error. NOT known: whether a button did it. In 23195125-trm3 the sound of the wagon runs to the end of the scene.
+The shipping package with the fix, 0.2.0-4489af8d918525c8, on the whole route: 23203711-fin5eu1 (4x) and 23204315-fin5us1 (US, 3x), 59.4-60.0 fps in the
+roof, 58.3-60.0 in the train, 0 problems, 0 underruns.
+The screen itself, recorded with that same exe and no recorder inside it (23205235-fv5, 72 s of the roof scene): 0 s of repeated pictures, against 23.8 and
+25.2 s in the two recordings before the fix (23174745-sg1t0, 23175103-sg1t1). Old pictures planted in the new recording are found by the same check.
+The train, "out of nowhere its sound was gone": his scene ends 4.4 s after its files open, 76 s in the lab. START does that: pressed 3.3 to 6 s after the
+files open it ends the scene 0.3-0.4 s later (23204919-sc1, five presses), and without a press the scene goes on. The sound after a skipped scene is the
+same as after a whole one (23202025-pu4 against pu2). So the likely cause is a skipped scene, not lost sound. His session did not record the buttons, so
+this is not proven; the test package records the sound now.
 """
 
 [[history]]

@@ -33,7 +33,7 @@ pixel is two columns of its own, and they were left uncovered. The same holds fo
 Fix: above 1x, a position within the first half pixel is the edge itself (edge_snap in d3d11_backend.c).
 backend_surface_test.c draws such a quad on WARP: at 4x the left column and the top row were a blend with the old picture before, and are clean now.
 In the game, left column of the upper bar in the roof scene, mean brightness: 32 and 15 for the first two columns before (23174745-sg1t0), 0 and 0 with
-the fix (23200004-pu1, one picture). Needs the maintainer's word.
+the fix (23200004-pu1). The shipping exe on the screen, 23205235-fv5: all four edges are black at 12, 30 and 45 s. Needs the maintainer's word.
 """
 
 [[detector]]
