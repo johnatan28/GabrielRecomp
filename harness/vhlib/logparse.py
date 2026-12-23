@@ -20,7 +20,9 @@ RE_FPS_VSH_FAILED = re.compile(r"vsh \d+ \(progs \d+, failed (\d+)\)")
 RE_FPS_SYNC = re.compile(
     r"\bclear \d+\.\d+ sync (\d+\.\d+)"
     r"(?: \| readback (\d+\.\d+) present (\d+\.\d+) busy flips (\d+)"
-    r"(?: \| dxgi present (\d+\.\d+) calls (\d+))?)?$")
+    r"(?: \| dxgi present (\d+\.\d+) calls (\d+))?)?(?= \||$)")
+RE_GPU_NAME = re.compile(r"^\[D3D11\] GPU: (.+)")
+RE_D3D_VALIDATION = re.compile(r"^\[D3D11\] validation (\d+) x\d+ severity \d+: (.*)")
 RE_CRASH = re.compile(r"^\[CRASH\] (.*)")
 RE_BUGCHECK = re.compile(r"\*\*\* KeBugCheck(Ex)?: code=0x([0-9A-Fa-f]+)")
 RE_BUGCHECK_EXIT = re.compile(r"^\[EXIT\] KeBugCheck(Ex)? 0x([0-9A-Fa-f]+)")
@@ -76,6 +78,8 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         "watchdog": None,           # seconds, if it fired
         "file_opens": {},           # path -> successful opens
         "file_failures": {},        # "path -> 0xSTATUS" -> count
+        "gpu": None,                # "name (vendor:device), driver, memory" as logged
+        "d3d_validation": {},       # message id -> first text (VH_D3D_DEBUG=1)
         "gpu_unhandled": None,      # {methods, distinct} from the last report
         "contig_peak_kb": None,
         "underruns": {"sdl2": 0, "xa2_lines": 0, "host_starves": 0},
@@ -127,6 +131,14 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
                 "dxgi_present_ms": float(s.group(5)) if s and s.group(5) else None,
                 "dxgi_present_calls": int(s.group(6)) if s and s.group(6) else None,
             })
+            continue
+        m = RE_GPU_NAME.match(line)
+        if m:
+            f["gpu"] = m.group(1)
+            continue
+        m = RE_D3D_VALIDATION.match(line)
+        if m:
+            f["d3d_validation"].setdefault(m.group(1), m.group(2))
             continue
         if RE_WINDOW_OPEN.search(line):
             f["window_opened"] = True

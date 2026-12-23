@@ -101,6 +101,31 @@ class LogParse(unittest.TestCase):
                 else:
                     self.assertNotIn("DXGI Present", summary)
 
+    def test_fps_line_of_the_current_back_end_keeps_its_times(self):
+        # verbatim from a 0.2.0 candidate log: fields after `calls` once silenced every time in the row
+        line = ("[D3D11] 120.0 fps, 243600 draws, 49347600 tris, 2400 clears in 10.0 s | rc 0 ffp 227400 vsh 16200 (progs 1, failed 0)"
+                " | offscreen-last flips 0 | tex new 0 changed 0 | per frame ms: draw 0.62 (tex 0.10) clear 0.01 sync 0.45"
+                " | readback 0.09 present 0.36 busy flips 600 | dxgi present 0.33 calls 1200"
+                " | ps spec 243600 (built 13, failed 0) | gpu 7.64 ms in 1200 frames")
+        row = parse([line])["fps_samples"][0]
+        self.assertEqual((row["sync_ms"], row["readback_ms"], row["present_ms"], row["busy_flips"]), (0.45, 0.09, 0.36, 600))
+        self.assertEqual((row["dxgi_present_ms"], row["dxgi_present_calls"]), (0.33, 1200))
+
+    def test_gpu_and_driver_of_the_log(self):
+        from vhlib import report
+        facts = parse(["[D3D11] GPU: AMD Radeon RX 6600 (1002:73FF), driver 32.0.21045.29003, 8176 MB"])
+        self.assertEqual(facts["gpu"], "AMD Radeon RX 6600 (1002:73FF), driver 32.0.21045.29003, 8176 MB")
+        self.assertIn("GPU: AMD Radeon RX 6600", report.render_triage(facts, [], "x"))
+        self.assertIsNone(parse(["[GPU]   of those on the back end's GPU: 3400"])["gpu"])
+
+    def test_d3d11_validation_messages_are_a_finding(self):
+        from vhlib import report
+        facts = parse(["[D3D11] validation 365 x1 severity 1: Draw: topology is not valid.",
+                       "[D3D11] validation 365 x2 severity 1: Draw: topology is not valid.",
+                       "[D3D11] validation 341 x1 severity 1: Draw: no vertex shader."])
+        self.assertEqual(facts["d3d_validation"], {"365": "Draw: topology is not valid.", "341": "Draw: no vertex shader."})
+        self.assertTrue(any("2 kind(s)" in x and "topology" in x for x in report.findings(facts)))
+
     def test_underruns(self):
         f = parse(S.UNDERRUN)
         self.assertEqual(f["underruns"]["sdl2"], 3)

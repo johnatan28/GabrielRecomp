@@ -33,6 +33,9 @@ def findings(facts: dict) -> list[str]:
                    "-> a function pointer/global was overwritten (hunt the corruption, not the call site)")
     if facts.get("watchdog") is not None:
         out.append(f"WATCHDOG fired after {facts['watchdog']}s (hang)")
+    dv = facts.get("d3d_validation") or {}
+    if dv:
+        out.append(f"D3D11 validation: {len(dv)} kind(s) of message, first: {next(iter(dv.values()))[:200]}")
     loops = sorted(((v, k) for k, v in facts.get("file_opens", {}).items() if v >= 200), reverse=True)[:4]
     for v, k in loops:
         out.append(f"file opened {v}x: {k}")
@@ -66,6 +69,8 @@ def render_triage(facts: dict, results: list[dict], title: str) -> str:
     L = [f"# Triage: {title}", "",
          f"log lines: {facts['lines']}   window opened: {facts['window_opened']}   "
          f"window closed: {facts['window_closed']}", _fps_line(facts)]
+    if facts.get("gpu"):
+        L.append(f"GPU: {facts['gpu']}")
     if facts.get("gpu_unhandled"):
         L.append(f"NV2A unhandled methods: {facts['gpu_unhandled']['methods']} "
                  f"({facts['gpu_unhandled']['distinct']} distinct)")
