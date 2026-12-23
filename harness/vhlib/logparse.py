@@ -22,6 +22,7 @@ RE_FPS_SYNC = re.compile(
     r"(?: \| readback (\d+\.\d+) present (\d+\.\d+) busy flips (\d+)"
     r"(?: \| dxgi present (\d+\.\d+) calls (\d+))?)?(?= \||$)")
 RE_GPU_NAME = re.compile(r"^\[D3D11\] GPU: (.+)")
+RE_GPU_LOST = re.compile(r"^\[D3D11\] (Present failed 0x[0-9A-F]+, device 0x[0-9A-F]+.*)")
 RE_D3D_VALIDATION = re.compile(r"^\[D3D11\] validation (\d+) x\d+ severity \d+: (.*)")
 RE_CRASH = re.compile(r"^\[CRASH\] (.*)")
 RE_BUGCHECK = re.compile(r"\*\*\* KeBugCheck(Ex)?: code=0x([0-9A-Fa-f]+)")
@@ -135,6 +136,10 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         m = RE_GPU_NAME.match(line)
         if m:
             f["gpu"] = m.group(1)
+            continue
+        m = RE_GPU_LOST.match(line)
+        if m:                           # the picture is frozen from here on, whatever the fps lines say
+            f["crashes"].append({"line": n, "kind": "gpu_lost", "text": m.group(1), "context": []})
             continue
         m = RE_D3D_VALIDATION.match(line)
         if m:

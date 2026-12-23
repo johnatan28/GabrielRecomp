@@ -126,6 +126,14 @@ class LogParse(unittest.TestCase):
         self.assertEqual(facts["d3d_validation"], {"365": "Draw: topology is not valid.", "341": "Draw: no vertex shader."})
         self.assertTrue(any("2 kind(s)" in x and "topology" in x for x in report.findings(facts)))
 
+    def test_lost_gpu_counts_as_a_crash(self):
+        # the game keeps running at 60 fps in the log while the picture is frozen
+        from vhlib import checks
+        facts = parse(["[D3D11] Present failed 0x887A0005, device 0x887A0006: the picture stops here", *S.fps_lines([60, 60])])
+        self.assertEqual([(c["kind"], c["line"]) for c in facts["crashes"]], [("gpu_lost", 1)])
+        self.assertIn("0x887A0006", facts["crashes"][0]["text"])
+        self.assertEqual(checks.c_no_crash(facts, {}, checks.Ctx())["state"], checks.FAIL)
+
     def test_underruns(self):
         f = parse(S.UNDERRUN)
         self.assertEqual(f["underruns"]["sdl2"], 3)
