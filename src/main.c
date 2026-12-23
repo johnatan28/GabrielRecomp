@@ -720,6 +720,11 @@ static void vh_launch_defaults(int launcher)
      *    CPU; the sound thread and the game raced without it). */
     vh_setenv_default("RECOMP_CONTIG_AVOID_IMAGE", "1");
     vh_setenv_default("RECOMP_GUEST_LOCK", "1");
+    /*  - interrupts and deferred routines (DPCs) kept out of a thread's raised-IRQL regions, as the one CPU keeps them.
+     *    DirectSound counts who is walking its voice lists there with a plain inc and dec. A DPC beside the game's thread
+     *    lost one of them, no voice that ended was ever freed again, and the game waited for one for ever: the picture
+     *    stopped, the music went on (VH-016). RECOMP_DISPATCH_GATE=0 puts the race back. */
+    vh_setenv_default("RECOMP_DISPATCH_GATE", "1");
     /*  - the two threads that make the 60 Hz vblank at time-critical priority. At normal a busy PC woke them late, and the
      *    vblank slipped with them (VH-008). RECOMP_VBLANK_PRIO=0 puts them back. */
     vh_setenv_default("RECOMP_VBLANK_PRIO", "15");

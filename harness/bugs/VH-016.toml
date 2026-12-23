@@ -1,0 +1,35 @@
+id = "VH-016"
+title = "The picture freezes for ever while the music goes on (lost update in DirectSound's voice counter)"
+status = "open"
+area = "kernel"
+reported = "2026-12-23"
+reported_by = "lab run, room tour of the 0.2.0 package"
+
+# What the player/dev saw, in their words. Then what is NOT known.
+symptom = """
+The picture stops and never comes back. The music and the ambience go on, the window still answers, nothing crashes and the log keeps growing.
+Seen once by itself, on the way into a room, in about 27 hours of logged runs. How often players see it is not known.
+"""
+
+# Pointers to evidence (log names, notes sections, run ids). Never game data.
+evidence = [
+  "23123709-tv1 (package build 0.2.0-1eb3f9b064ea9d9d): fps lines stop at flip 16071, then '[GPU] 0.00 fps (16071 flips)' 106 times. State read from the live process: logs/lab/20261223/vh016-hang/",
+  "the game's thread was in 0x00101FF0, which stops a sound and polls its status until it has stopped (0x001DD387); its voice 0x49 had ended",
+  "DirectSound's interrupt (0x001E42AB > 0x001E3B05) frees an ended voice only while the counter at CMcpxAPU+0x84 is 0. The counter read 1 in 297990 reads over 2 s with nobody inside, and 12 ended voices were still listed",
+  "cause shown on the live process: writing 0 to the counter freed all 12 voices within 0.5 s and the game went on by itself (gcure.txt)",
+  "the counter is a plain inc/dec at 16 places, all at raised IRQL (EU/AU 0x001E3814-0x001E7C3C). The console's one CPU keeps the DPC (0x001E39D8) out of them. Here the DPC runs on the timer thread, and the toolkit's one-CPU gate (RECOMP_DISPATCH_GATE) was off",
+  "forced, two runs each way (lab build race1: the 16 places hold their value for 100 us): gate off 23130058-race-g0 and 23130741-rac2-g0 froze in the alley fight at 68 and 67 s; gate on 23130308-race-g1 and 23130531-rac2-g1 played it to the end, counter back to 0 every time",
+]
+
+# Working theory. Mark it as a hypothesis until a run or an address proves it.
+hypothesis = "Known cause, see evidence. The exe now turns the gate on by itself (src/main.c)."
+
+# true = a human must confirm the fix by eye/ear (visual/audio): `verified` then also needs --reason.
+needs_human = false
+
+# Scenario in harness/scenarios/ that reproduces it (empty = no scripted repro yet).
+repro_scenario = ""
+
+# Machine-checkable detectors added to the repro scenario's checks when verifying this bug.
+[[detector]]
+id = "no_hang"

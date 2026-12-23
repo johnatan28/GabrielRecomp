@@ -430,3 +430,25 @@ modelview has a zero 3x3 part, so every vertex lands on one point. It is a devel
 
 Drawing lines as thin rectangles worked in the lab (the triangle clipper needs no change: a constant screen offset is linear in clip space)
 and showed nothing new, so it is not in the build. If a scene turns up with a line whose vertices differ, start from there.
+
+## The picture freezes, the music goes on: a lost update in DirectSound (VH-016) — 2026-12-23
+
+What a frozen process looks like: `[GPU] 0.00 fps (N flips)` with the same N every 10 s while the `[READ]` lines of the music stream go on.
+The harness now calls that a hang (`no_hang`, and "FROZEN picture" in triage).
+
+Chain, read from the live process (EU/AU addresses; scripts and output in `logs/lab/20261223/vh016-hang/`):
+
+1. The game's thread sits in `0x00101FF0`: stop a sound, then poll its status until it has stopped. Every sound that is stopped by hand goes through it.
+2. The voice had ended, and the APU model reported it every frame, in turn with 11 others. DirectSound's interrupt (`0x001E42AB` > `0x001E3B05`)
+   frees an ended voice only while the counter at `CMcpxAPU+0x84` is 0: somebody walking the voice lists has it above 0.
+3. The counter was stuck at 1 with nobody inside. It is a plain `inc`/`dec` at 16 places, all at raised IRQL. On the console the one CPU keeps the
+   deferred routine (DPC, `0x001E39D8`) out while a thread is raised. Here the DPC runs on the timer thread, beside the game's thread, and one of
+   the two updates was lost.
+
+Writing 0 to the counter in the frozen process freed all the voices at once and the game went on.
+
+Fix: `RECOMP_DISPATCH_GATE=1`, the toolkit's one-CPU gate, is now a launch default. `RECOMP_GUEST_LOCK` does not cover this: it orders the guest's
+threads among themselves, and a DPC never takes it. To force the race, hold each of the 16 values for 100 us between the read and the write: with the
+gate off the alley fight froze in about 67 s, twice out of two; with it on the counter always came back to 0.
+
+The three `cli`/`sti` pairs in the image need nothing: a boot-time code patch, an IDT setter nobody calls, and a consistent read of the USB frame clock.
