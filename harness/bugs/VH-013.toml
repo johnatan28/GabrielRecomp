@@ -17,4 +17,8 @@ chandelier twice (hold RT, then B), swung, and jumped off twice, landing on the 
 "hyderafters" cutscene. No hang, no crash, exit 0. The one pause over 120 ms between the climb and that cutscene took 216 ms, with
 nothing drawn, right after the game opened SaveData0 and UserData.sdb for the checkpoint save (the pauses VH-008 describes). Whether that is
 the stutter in the report is not known. The report is about v0.1.3; its log is still needed.
+The reported version itself, v0.1.3 (exe e329cca4b17ca132), 22230344-o13a, 2x: the pad steps of 22171017-lustre were sent again at the same
+times. He climbed, grappled the chandelier, swung, landed on the far gallery and reached the "hyderafters" cutscene. 58.5-60 fps in play, no
+hang, no crash, exit 0. The only pause over 60 ms in play is the same one as above (216 ms, nothing drawn). So the report did not reproduce in its own
+version either. One crossing, EU/AU disc, one PC.
 """

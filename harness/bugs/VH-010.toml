@@ -33,6 +33,9 @@ The Armory, the shop that opens right after the boss, has dark names too, and th
 brightness when the glyphs do not cover its price. Shown in 22171447-boss2 by changing only the glyph count in guest RAM (0x0023EE88). With 152 all
 six names are dark (peak 61/255, 102 for the selected one). With 900 the items at 500, 500 and 800 rise to 122 and the ones at 1000, 1000
 and 1500 stay dark. With 5000 all are bright. The count was then put back to 152. The console's own level was not compared.
+The reported version itself, v0.1.3 (exe e329cca4b17ca132), beside build 253d3ae4bce7afe2, same save and keys (22231631-o13j, 22231818-n11j): in
+Pause > Inventory > Weapons the pistols are a black shape in v0.1.3 (0.1 % of the preview brighter than 60/255) and lit in the new build
+(8.6 %); the crossbow goes from 0.8 % to 5.4 %.
 """
 
 [[history]]
