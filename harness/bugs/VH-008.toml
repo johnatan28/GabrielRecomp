@@ -79,6 +79,9 @@ busy processes, a compiler running beside them, and its priority switched every 
 same frame times. Again at time-critical only (23153402-au1b): 0 in 69 phases. RECOMP_APU_PRIO=15 is now the default of the exe.
 The two forms of the KickOff change compared under that load in the same run: 53 long frames a minute answering at the next command, 57 not waiting at
 all. Answering is enough; the generated code stays as it was.
+The package with both changes, built from the disc copies as a player does (0.2.0-1a5edc17ddef1a4f), Hyde fight to mission 1 with the PC in use
+(another game took 1 to 5 cores): 23155126-fin4eu1 (EU, 4x) and 23155729-fin4us1 (US, 3x), 59.2-60.0 fps, 11 and 12 frames of 25 ms or more in
+253 s, 0 underruns. Two of them in each are the title's own pauses at a scene change: 117-151 ms in the roof, 216-250 ms as the train appears.
 """
 
 [[history]]
