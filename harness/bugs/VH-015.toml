@@ -15,6 +15,7 @@ evidence = [
   "22192147-sel1 (logs/lab/20261222, build 77a6b1b8fecdf165): '[KERNEL] launch data page ... path=stats.xbe' then '[EXIT] HalReturnToFirmware routine=2'",
   "the item (EU/AU 0x000BC380, US 0x000BC0A0) jumps to the code that calls XLaunchNewImage('d:\\stats.xbe'), the disc's Xbox Live score viewer; both addresses were read from both XBEs",
   "22193237-sel3 (build 4f25718c5ae78f05, with the fix): '[MENU] Scoreboard needs stats.xbe and Xbox Live: ignored', the menu goes on and answers the pad",
+  "22235648-us2 (US disc, packaged build 0.1.4-ebc433e6c753b6c2): the same line in the log, the window stays open, the menu answers the pad, exit 0",
 ]
 
 # Working theory. Mark it as a hypothesis until a run or an address proves it.
