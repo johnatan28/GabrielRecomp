@@ -85,7 +85,11 @@ def c_no_hang(f, p, ctx):
         return _r(FAIL, f"[WATCHDOG] fired after {f['watchdog']}s")
     if ctx.ended_by == "stalled":
         return _r(FAIL, "log stopped growing (process alive but silent): hang")
-    return _r(PASS, "no watchdog, no stalled log")
+    if f["frozen"]:
+        z = f["frozen"]
+        return _r(FAIL, f"no new picture for {z['reports'] * 10}s or more from line {z['line']} "
+                        f"(flip count stuck at {z['flips']}, log still growing): hang")
+    return _r(PASS, "no watchdog, no stalled log, no frozen picture")
 
 
 def c_survives_duration(f, p, ctx):

@@ -33,6 +33,9 @@ def findings(facts: dict) -> list[str]:
                    "-> a function pointer/global was overwritten (hunt the corruption, not the call site)")
     if facts.get("watchdog") is not None:
         out.append(f"WATCHDOG fired after {facts['watchdog']}s (hang)")
+    if facts.get("frozen"):
+        out.append(f"FROZEN picture: flip count stuck at {facts['frozen']['flips']} for {facts['frozen']['reports'] * 10}s or more "
+                   f"from line {facts['frozen']['line']} while the log went on (hang)")
     dv = facts.get("d3d_validation") or {}
     if dv:
         out.append(f"D3D11 validation: {len(dv)} kind(s) of message, first: {next(iter(dv.values()))[:200]}")

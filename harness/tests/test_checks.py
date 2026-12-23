@@ -55,6 +55,8 @@ class Negative(unittest.TestCase):
     def test_watchdog_and_stall_fail(self):
         self.assertEqual(state(S.healthy() + S.WATCHDOG, {"id": "no_hang"}), "FAIL")
         self.assertEqual(state(S.healthy(), {"id": "no_hang"}, checks.Ctx(ended_by="stalled")), "FAIL")
+        frozen = ["[GPU] 0.00 fps (5047 flips)"] * 2
+        self.assertEqual(state(S.healthy() + frozen, {"id": "no_hang"}), "FAIL")
 
     def test_early_exit_fails_survives_duration(self):
         ctx = checks.Ctx(ended_by="exit", exit_code=0, duration_s=3, planned_s=60)

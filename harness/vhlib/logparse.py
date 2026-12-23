@@ -15,6 +15,8 @@ from collections import Counter
 from pathlib import Path
 
 RE_FPS = re.compile(r"\[D3D11\] ([\d.]+) fps, (\d+) draws, (\d+) tris, (\d+) clears in ([\d.]+) s")
+RE_FLIPS = re.compile(r"^\[GPU\] ([\d.]+) fps \((\d+) flips\)")
+FROZEN_REPORTS = 2      # the toolkit reports every 10 s; one empty window can be a long load
 RE_FPS_EXTRA_OFFSCR = re.compile(r"offscreen-last flips (\d+)")
 RE_FPS_VSH_FAILED = re.compile(r"vsh \d+ \(progs \d+, failed (\d+)\)")
 RE_FPS_SYNC = re.compile(
@@ -77,6 +79,7 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         "wild_icalls": [],          # [{line, target, count}]
         "unimpl": {},               # "op@ADDR" -> hits
         "watchdog": None,           # seconds, if it fired
+        "frozen": None,             # {line, flips, reports}: no new picture in that many 10 s reports, log still growing
         "file_opens": {},           # path -> successful opens
         "file_failures": {},        # "path -> 0xSTATUS" -> count
         "gpu": None,                # "name (vendor:device), driver, memory" as logged
@@ -94,6 +97,7 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
     unimpl: Counter = Counter()
     t_cum = 0.0
     pending_crash: dict | None = None
+    still: dict | None = None
 
     for n, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
@@ -111,6 +115,17 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
 
         # Cheap prefilter: most lines are [GPU]/[KERNEL]/[TEXUSE] noise.
         if "[" not in line and "PAD:" not in line:
+            continue
+
+        m = RE_FLIPS.match(line)
+        if m:
+            if float(m.group(1)) or m.group(2) == "0":
+                still = None
+            else:
+                still = still or {"line": n, "flips": int(m.group(2)), "reports": 0}
+                still["reports"] += 1
+                if still["reports"] >= max(FROZEN_REPORTS, (f["frozen"] or still)["reports"]):
+                    f["frozen"] = dict(still)
             continue
 
         m = RE_FPS.search(line)

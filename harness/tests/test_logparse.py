@@ -134,6 +134,18 @@ class LogParse(unittest.TestCase):
         self.assertIn("0x887A0006", facts["crashes"][0]["text"])
         self.assertEqual(checks.c_no_crash(facts, {}, checks.Ctx())["state"], checks.FAIL)
 
+    def test_frozen_picture_is_found_while_the_log_keeps_growing(self):
+        """VH-016: the game waited for ever, the music and the log went on, and the flip count stood still."""
+        facts = parse(["[GPU] 60.00 fps (4880 flips)", "[GPU] 15.08 fps (5047 flips)", "[GPU] 0.00 fps (5047 flips)",
+                       "  [READ] from=0x000F85FE want=110592 got=110592", "[GPU] 0.00 fps (5047 flips)",
+                       "[GPU] 0.00 fps (5047 flips)"])
+        self.assertEqual(facts["frozen"], {"line": 3, "flips": 5047, "reports": 3})
+
+    def test_one_long_load_or_the_boot_is_not_a_frozen_picture(self):
+        self.assertIsNone(parse(["[GPU] 0.00 fps (0 flips)"] * 3)["frozen"])
+        self.assertIsNone(parse(["[GPU] 60.00 fps (900 flips)", "[GPU] 0.00 fps (900 flips)", "[GPU] 9.00 fps (990 flips)",
+                                 "[GPU] 0.00 fps (990 flips)", "[GPU] 60.00 fps (1590 flips)"])["frozen"])
+
     def test_underruns(self):
         f = parse(S.UNDERRUN)
         self.assertEqual(f["underruns"]["sdl2"], 3)
