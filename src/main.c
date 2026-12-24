@@ -43,6 +43,7 @@
 #include <xbox/xboxrecomp.h>
 #include <shellapi.h>
 #include "vh_launch.h"
+#include "vh_widescreen.h"
 
 /* Defined by the generated recomp_dispatch.c. */
 int recomp_dispatch_init(void);
@@ -81,6 +82,35 @@ extern RECOMP_TLS int g_fp_cmp;
 extern RECOMP_TLS RecompXmm g_xmm0, g_xmm1, g_xmm2, g_xmm3;
 extern RECOMP_TLS RecompXmm g_xmm4, g_xmm5, g_xmm6, g_xmm7;
 extern ptrdiff_t g_xbox_mem_offset;
+static const VhWideLayout *s_wide;
+
+int vh_native_widescreen_active(void)
+{
+    return s_wide && vh_wide_active(xbox_GetMemoryBase(), s_wide);
+}
+
+static void vh_enable_native_widescreen(void)
+{
+    const char *aspect = getenv("VH_ASPECT"), *renderer = getenv("VH_RENDERER"),
+               *present = getenv("VH_PRESENT");
+    uint8_t *guest;
+    const VhWideLayout *layout;
+    if (!aspect || _stricmp(aspect, "native")) return;
+    if ((renderer && !strcmp(renderer, "cpu")) || (present && !strcmp(present, "toolkit")) ||
+        getenv("VH_NULL_BACKEND")) {
+        fprintf(stderr, "[LAUNCH] Native widescreen requires the D3D11 presenter; leaving original aspect\n");
+        return;
+    }
+    guest = xbox_GetMemoryBase();
+    /* Only known static image pages are inspected, prior to guest execution. */
+    layout = vh_wide_identify(guest, 0x240000u);
+    if (vh_wide_apply(guest, 0x240000u, layout)) {
+        s_wide = layout;
+        fprintf(stderr, "[LAUNCH] Native 16:9 enabled (experimental)\n");
+    } else {
+        fprintf(stderr, "[LAUNCH] Native 16:9 layout not verified; leaving original aspect\n");
+    }
+}
 
 /* ── XBE Constants ─────────────────────────────────────────── */
 
@@ -91,9 +121,11 @@ extern ptrdiff_t g_xbox_mem_offset;
 #ifdef VH_PROFILE_EU_AU
 #define YOUR_GAME_ENTRY_POINT   0x000FA2AF
 #define VH_D3D_DEVICE_PTR       0x0016C1F8u
+#define VH_SCOREBOARD_ITEM      0x000BC380u
 #else
 #define YOUR_GAME_ENTRY_POINT   0x000F9F6F
 #define VH_D3D_DEVICE_PTR       0x0016BE78u
+#define VH_SCOREBOARD_ITEM      0x000BC0A0u
 #endif
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
@@ -555,6 +587,7 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
             (unsigned long long)ep->ContextRecord->Rip,
             (unsigned long long)fault_addr,
             ep->ExceptionRecord->ExceptionInformation[0] ? "write" : "read");
+        fflush(stderr);                 /* in case printing the rest faults too */
         fprintf(stderr, "  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n",
             g_eax, g_ecx, g_edx, g_esp);
         fprintf(stderr, "  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n",
@@ -605,6 +638,44 @@ static void vh_setenv_default(const char *name, const char *value)
         _putenv_s(name, value);
 }
 
+/* The log. The C runtime writes an unbuffered stream that is not a console one character at a time: the executor's
+ * ten-second report (88 lines, 8000 WriteFile calls) held the renderer for 35 ms -- a dropped frame every ten seconds
+ * (VH-008) -- and each line a title thread logged cost it a good part of a millisecond. So both streams are buffered and a
+ * thread of their own writes them out. ExitProcess and _exit flush them; the crash handler and the window's close, which
+ * ends in TerminateProcess, flush explicitly, so the tail of the log is never lost. */
+#define VH_LOG_FLUSH_MS 50
+
+static DWORD WINAPI vh_log_thread(LPVOID p)
+{
+    (void)p;
+    for (;;) {
+        Sleep(VH_LOG_FLUSH_MS);
+        fflush(stdout);
+        fflush(stderr);
+    }
+    return 0;
+}
+
+static void vh_log_buffer(FILE *f)
+{
+    setvbuf(f, NULL, _IOFBF, 1 << 16);
+}
+
+/* Above normal, unless the player chose another class. The thread that feeds the GPU hardly ever sleeps, so on a PC with
+ * every core busy Windows made it wait whole time slices behind the other programs: in the lab, with 16 busy processes on
+ * 16 logical cores and the window in the background, 3.7 fps at normal against 59.3 (VH-008). VH_PRIORITY=normal leaves
+ * the class alone. */
+static void vh_raise_priority(void)
+{
+    const char *e = getenv("VH_PRIORITY");
+
+    if (e && !strcmp(e, "normal"))
+        return;
+    if (GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS
+        && !SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
+        fprintf(stderr, "[BOOT] SetPriorityClass failed (%lu)\n", GetLastError());
+}
+
 /* launcher: 1 when started with --game/--data. The game folder is then
  * absolute and the working directory is <data>\logs (vh_setup_data_dir), so
  * neither the exe-relative game probe nor the logs\ prefix apply. */
@@ -649,6 +720,28 @@ static void vh_launch_defaults(int launcher)
      *    CPU; the sound thread and the game raced without it). */
     vh_setenv_default("RECOMP_CONTIG_AVOID_IMAGE", "1");
     vh_setenv_default("RECOMP_GUEST_LOCK", "1");
+    /*  - interrupts and deferred routines (DPCs) kept out of a thread's raised-IRQL regions, as the one CPU keeps them.
+     *    DirectSound counts who is walking its voice lists there with a plain inc and dec. A DPC beside the game's thread
+     *    lost one of them, no voice that ended was ever freed again, and the game waited for one for ever: the picture
+     *    stopped, the music went on (VH-016). RECOMP_DISPATCH_GATE=0 puts the race back. */
+    vh_setenv_default("RECOMP_DISPATCH_GATE", "1");
+    /*  - the two threads that make the 60 Hz vblank at time-critical priority. At normal a busy PC woke them late, and the
+     *    vblank slipped with them (VH-008). RECOMP_VBLANK_PRIO=0 puts them back. */
+    vh_setenv_default("RECOMP_VBLANK_PRIO", "15");
+    /*  - the thread that makes the sound at the same priority. It has a few milliseconds of sound in hand, and at normal a busy
+     *    PC woke it later than that: a click each time (VH-008). RECOMP_APU_PRIO=0 puts it back. */
+    vh_setenv_default("RECOMP_APU_PRIO", "15");
+    /*  - triangle strips whose triangles all wind the same way, as the console
+     *    draws them: the renderer culls by winding (VH-010). */
+    vh_setenv_default("RECOMP_STRIP_ALT_WINDING", "1");
+    /*  - the stereo mix of the 32 mix bins. On the console the game's own DSP programs make it (data/xbxDSP1.bin and the
+     *    XBE's encoder); the toolkit's DSP is a stub, so these are their gains, measured by running both programs on a test
+     *    signal in each bin. The music and the ambience (11-14) leave the console twice as loud as they came out of the
+     *    plain sum (VH-001), and the 3D sounds (x: 6-9) go through a crosstalk canceller that also adds bass (VH-009). */
+    vh_setenv_default("RECOMP_APU_MIXDOWN",
+                      "0:1:0,1:0:1,2:.7071:.7071,4:.7071:0,5:0:.7071,x6:1:0,x7:0:1,x8:.7071:0,x9:0:.7071,11:2:0,12:0:2,"
+                      "13:1.4142:0,14:0:1.4142,15:1.4142:1.4142,x16:1:0,x17:0:1,x18:.7071:0,x19:0:.7071");
+    vh_setenv_default("RECOMP_APU_XTALK", "-0.05854:0.92404:11");
     plain = getenv("RECOMP_PB_EXEC") == NULL;
     if (!plain)
         return;
@@ -667,7 +760,7 @@ static void vh_launch_defaults(int launcher)
             CreateDirectoryA(dir, NULL);
             CopyFileA(last, prev, FALSE);
             if (freopen(last, "w", stderr))
-                setvbuf(stderr, NULL, _IONBF, 0);
+                vh_log_buffer(stderr);
         }
     }
 }
@@ -710,9 +803,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     (void)nCmdShow;
 
-    /* Unbuffered output for immediate visibility during debugging */
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    vh_log_buffer(stdout);
+    vh_log_buffer(stderr);
+    CloseHandle(CreateThread(NULL, 0, vh_log_thread, NULL, 0, NULL));
     vh_note_stderr();
 
     /* RecompLauncher mode (--game/--data). No arguments: original behaviour.
@@ -748,6 +841,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     vh_launch_defaults(args.has_game);
+    vh_raise_priority();
 #ifdef VH_PROFILE_EU_AU
     /* Only this profile is known to have the localized Xbox voice banks. */
     {
@@ -792,6 +886,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
+    vh_enable_native_widescreen();
 
     /* Bring up the emulated APU.
      *
@@ -889,6 +984,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Tell the NV2A executor where D3D's GPU semaphore is (see above). */
     CreateThread(NULL, 0, vh_semaphore_watch, NULL, 0, NULL);
     nv2a_pb_set_sw_method_hook(vh_sw_method);
+    /* The scoreboard item (src/recomp_manual.c), checked against the loaded
+     * image first. */
+    {
+        extern uint32_t vh_scoreboard_item;
+        static const uint8_t rest[] = { 0x84, 0xC0, 0x75, 0x0F, 0x6A, 0x01, 0xE8 };
+        const uint8_t *code = (const uint8_t *)((uintptr_t)VH_SCOREBOARD_ITEM + g_xbox_mem_offset);
+
+        if (code[0] == 0xA0 && !memcmp(code + 5, rest, sizeof rest))
+            vh_scoreboard_item = VH_SCOREBOARD_ITEM;
+        else
+            fprintf(stderr, "[BOOT] no scoreboard item at 0x%08X: left alone\n", VH_SCOREBOARD_ITEM);
+    }
     /* Renderer: Direct3D 11 by default (src/gpu/d3d11_backend.c);
      * VH_RENDERER=cpu keeps the toolkit's CPU rasteriser, VH_NULL_BACKEND=1
      * draws nothing (profiling). */

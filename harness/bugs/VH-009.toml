@@ -1,6 +1,6 @@
 id = "VH-009"
 title = "Overall sound quality worse than the original console"
-status = "open"
+status = "fix-unverified"
 area = "audio"
 reported = "2026-12-04"
 reported_by = "johnatan"
@@ -18,3 +18,19 @@ hypothesis = "HYPOTHESIS (unproven): the DSP being a passthrough stub (no reverb
 
 repro_scenario = ""
 # Needs a human A/B description first (what sounds worse), then a WAV (profile audio) to inspect spectrum/level per sound.
+evidence_2026_12_22 = """
+Measured with the console's own DSP programs (method in VH-001). (1) DONE: the 3D sounds (bins 6-9, 16-19) go through a crosstalk
+canceller -- each side gets the other's output 11 samples late through a one-pole low-pass (gain -0.05854, pole 0.92404); the model
+matches the program's impulse response within 0.26 % rms. It adds bass (+3.3 dB on the near side at 120 Hz) and was absent.
+Bins 11/12 (music, front ambience) were 6 dB low and 13/14 (rear ambience) 3 dB. (2) Reverb: measured again with a
+one-second noise burst and a 1.4 s random sequence in the DSP programs. In the cathedral, the Hyde fight and the village the I3DL2 delay lines
+run, but nothing leaves them: 30 ms after the burst the output is digital silence. Bin 10 leaves as a filtered copy under 5 ms long, 29 dB
+under the direct sound (53 dB in the village). So no audible reverb is missing in those three places; an earlier note here called it a missing
+reverb. Other rooms: not measured.
+"""
+
+[[history]]
+at = "2026-12-22T13:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "3D sounds now go through the console's crosstalk canceller; reverb still missing (about -25 dB)"

@@ -1,6 +1,6 @@
 id = "VH-006"
 title = "Flickering shadows (opening cutscene, Hyde fight, missions)"
-status = "open"
+status = "fix-unverified"
 area = "gpu"
 reported = "2026-11-30"
 reported_by = "johnatan"
@@ -15,6 +15,9 @@ the last drawn target and getting presented; the exe now presents the last scree
 """
 
 evidence = [
+  "Follow-up on the isolated native 2x/3x A/B (20261221-011006-jogo-2x-f83004 and 20261221-010800-jogo-3x-187ef3): the maintainer confirmed the shadows still flicker. The affected scale(s) and exact scene were not specified and no visual capture was supplied for this pair; keep the issue open.",
+  "2026-12-20, maintainer playtest: the shadow issue persists at 2x, 3x and 4x. Archived the last launcher log under logs/harness/playtests/261220-234121-vh006-shadow-4x; it confirms 4x with native 16:9 and reports zero offscreen-last flips in its nine FPS windows. No visual capture, exact scene or separate 2x/3x logs were available at intake. This is a human report, not a detector verdict or proof of cause.",
+  "2026-12-17, local v0.1.4 4x/native 16:9 playtest, before the nonblocking readback comparison: the maintainer reports strong shadow flicker while walking, with only occasional or no flicker when standing still. Capture the exact checkpoint, camera view, and a stop/walk/stop sequence. This is a human observation, not evidence that readback, widescreen, or the depth discrepancy causes it.",
   "2026-12-07, retail v0.1.1 RC2: the maintainer confirmed both editions launch natively and reported that shadow flicker persists. Edition, scene and render scale of the observed flicker were not specified.",
   "SAFETY BLOCKER: source now passes optional RECOMP_PARTITION_ROOT to xbox_path_init, but old binaries call it with NULL; kernel_path.c creates/resizes default partition images before RECOMP_SAVE_DIR redirects title save paths. Harness session save copying therefore does not prove partition or global write isolation. Prior shared partition image mtimes are consistent with test timing but do not prove content modification or save corruption. Do not launch additional real game tests until this is mitigated and validated; continue only offline replay.",
   "Replay downstream comparison: bias -6 with depth writes and bias -6 without writes produced identical color immediately after the selected shadow draw but differed by 323 presented-frame pixels; PixelHistory showed a later draw rejected only in the depth-write arm. Disabling writes also changes original semantics, so neither variant is verified safe. See logs/harness/evidence/rdshadow1206/headless/downstream_compare_20261206/.",
@@ -51,5 +54,23 @@ repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
 repro_gap = "F8 evidence establishes a local ground flicker, and the ROI tool measures it against nearby ground. Still need a repeatable live route with the same camera and visible shadow; reaching the skeleton encounter or passing screenshot checks is not enough."
 
+evidence_2026_12_22 = """
+Lab runs outside the harness (AppContainer, logs/lab/20261222). The title draws its projected shadows over the ground with ZBIAS 2
+(polygon offset fill, factor -0.5, units -2); the executor dropped those registers, so shadow and ground fought for the same depth.
+Occlusion queries around exactly those draws (VH_OFFSET_STATS=1), same save and build: 337 k pixels per frame pass the depth test with
+the offset (run 22124522-offon) and 124 k without it (22124652-offno, VH_NO_POLY_OFFSET=1): 63 % of the shadow pass was lost.
+Walking (68.5-72 s of the same scripted input) the lost part changes every frame, which is the flicker: without the offset the count jumps
+by 36.9 % from one frame to the next (median; p95 118 %, 22130115-walkno), with it by 0.07 % (p95 0.81 %, 22130238-walkon).
+Policy covered by harness/tests/raster_policy_test.c. Not yet confirmed by eye in the player's scene.
+Screenshots at the gate, 79 s, hero standing: in the 0.1.4 test package (22123721-selold) the tip of his shadow is cut into a sawtooth, in
+the new build (22122859-sel7) it is whole. The two builds differ in all of the day's changes, not only the offset.
+"""
+
 [[detector]]
 id = "no_offscreen_present"
+
+[[history]]
+at = "2026-12-22T13:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "polygon offset (D3D ZBIAS) implemented in the executor and the D3D11 back end; needs a human look in play"

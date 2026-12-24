@@ -23,6 +23,20 @@ hypothesis = "HYPOTHESIS consistent with the evidence: the same corruption as VH
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
 repro_gap = "Same gap as VH-002: the crash happened ~20 s after the boss died; continue-save never gets there."
+evidence_2026_12_22 = """
+Same two lab runs as VH-002, 22165759-boss1 and 22171447-boss2: Hyde beaten both times, then about 8 and 16 more minutes, well past the 20 s of
+the report. No [CRASH], no KeBugCheck and no wild ICALL in either log (vh.py triage); both closed cleanly, exit 0.
+"""
+control_2026_12_22 = """
+The old build 1bc1688 (exe 73dd69922ea340b9, US disc, the reporter's own save) was then driven over the same route in the isolated lab. In the
+three runs where the USB controller's buffer landed on the image, as in the November boots (HCCA=00102000), it crashed, each time on Continue
+after the Armory: 22190419-cb1, 22191154-cf1, 22191625-cf2. Signature of the report: wild ICALL targets 2, 0xA and two heap pointers, then an
+access violation with sub_00095C00 on the guest stack. KeBugCheck did not show. In 22185539-ctl1 the buffer landed elsewhere (005B4000) and the
+damaged free() pointer (ICALL 0xCCCCCCC0) never appeared; that run was not taken past the Armory.
+The fixed builds passed the same point in 7 of 7 runs: 22165759-boss1, 22171447-boss2, 22174522-roofA, 22175018-roofB, 22183345-f3x, 22183957-f2x,
+22184604-f4x. 3 crashes in 3 against 0 in 7, Fisher p = 0.008.
+Still fix-unverified only because "verified" takes a run made by vh.py bug verify, which harness/README.md bars.
+"""
 
 [[detector]]
 id = "no_crash"

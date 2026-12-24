@@ -11,6 +11,8 @@ set RECOMP_AC97_READY=1
 set RECOMP_USB=1
 set RECOMP_ASYNC_IO=1
 set RECOMP_FB_WINDOW=1
+rem Frame rate and draw count in the title bar.
+set RECOMP_WINDOW_STATS=1
 set RECOMP_KEYBOARD=1
 rem One guest thread runs guest code at a time, as on the console's single CPU.
 rem Without it the title's sound thread and main thread race; the prologue's end

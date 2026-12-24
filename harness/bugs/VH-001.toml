@@ -1,6 +1,6 @@
 id = "VH-001"
 title = "No music anywhere (only ambience): prologue, Notre Dame, mission 2"
-status = "open"
+status = "fix-unverified"
 area = "audio"
 reported = "2026-11-30"
 reported_by = "johnatan (first playthrough)"
@@ -28,3 +28,20 @@ hypothesis = "HYPOTHESIS (unproven): the prologue's music start path fails (stre
 # No scripted repro yet: needs a scenario that plays the prologue and a detector that reads the APU voice log
 # (run with profile "audio": RECOMP_APU_VOICE_LOG=1, RECOMP_FILE_TRACE=xm).
 repro_scenario = ""
+evidence_2026_12_22 = """
+The start path works; the level was wrong. Lab run 22123522-mus (logs/lab/20261222, village save): xmu0_6.xib is opened and read in 108 KB
+blocks and voice 76 (stereo, bins 11 and 12, volume -12.4 dB) plays 50 s of it. In p1204_1907 the bank was opened 12 times, twice in the
+prologue, so "the prologue's start path fails" is refuted.
+Level: on the console the 32 mix bins are mixed by the game's own DSP programs (GP: data/xbxDSP1.bin, EP: in the XBE); the toolkit's DSP
+is a stub that added the bins at gain 1. Both programs were run offline in xemu's DSP56300 interpreter (a lab tool, not in the build) on
+state captured in play; they acknowledged DirectSound's commands on their own, and a tone in each bin gave the same matrix in the village,
+the cathedral and the Hyde fight: bins 11/12 leave at 2.0 and 13/14 at 1.414. The new RECOMP_APU_MIXDOWN table (src/main.c) reproduces it.
+Result, village, music correlated against the final mix: -18.4 dB before, -12.4 dB after (22125916-mus8), no clipped sample.
+Music is short cues with long gaps by design (the cathedral's is scripted "repeat 180 sec").
+"""
+
+[[history]]
+at = "2026-12-22T13:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "the mixdown now uses the gains of the game's own DSP programs (music +6 dB, measured); only a listener can close this"

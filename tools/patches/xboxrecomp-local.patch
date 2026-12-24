@@ -1,5 +1,38 @@
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index 8ae9b20..ad949e2 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -1289,10 +1289,28 @@ static void apu_frame_gap_check(MCPXAPUState *d, ApuFrameGap *g, int64_t now_us)
+     g->full0 = d->pace_full_asks;
+ }
+ 
++/* RECOMP_APU_PRIO: the Win32 priority of the frame thread. 15 is
++ * THREAD_PRIORITY_TIME_CRITICAL. Unset or 0 leaves it at normal, where a busy
++ * PC wakes it later than the device queue lasts, and each time is a click. It
++ * sleeps between frames, so the level takes little from the rest of the PC. */
++static void apu_frame_thread_prio(void)
++{
++#ifdef _WIN32
++    const char *e = getenv("RECOMP_APU_PRIO");
++    int prio = e ? atoi(e) : 0;
++
++    if (prio)
++        fprintf(stderr, "[APU] frame thread priority %d%s\n", prio,
++                SetThreadPriority(GetCurrentThread(), prio) ? "" : " refused");
++#endif
++}
++
+ static void *mcpx_apu_frame_thread(void *arg)
+ {
+     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
+     ApuFrameGap gap = { 0 };
++
++    apu_frame_thread_prio();
+     qemu_mutex_lock(&d->lock);
+ 
+     while (!qatomic_read(&d->exiting)) {
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
-index bd36f2a..840cb6c 100644
+index bd36f2a..e232b1f 100644
 --- a/src/apu/apu_dsp.c
 +++ b/src/apu/apu_dsp.c
 @@ -26,6 +26,7 @@
@@ -10,7 +43,7 @@ index bd36f2a..840cb6c 100644
  #include <string.h>
  
  /* ── DSP command doorbell acknowledgement ────────────────────────────────
-@@ -114,6 +115,44 @@ static int mcpx_apu_mixdown_all(void)
+@@ -114,6 +115,113 @@ static int mcpx_apu_mixdown_all(void)
      return on;
  }
  
@@ -23,14 +56,83 @@ index bd36f2a..840cb6c 100644
 + *   11.. FXSEND_n -> paired from 11: FXSEND_0 L, FXSEND_1 R, ...
 + * RECOMP_APU_MIXDOWN=evenodd is the previous rule (even bins left, odd right), which sent the LFE bin -- hiss in
 + * Van Helsing, hf/rms 0.5-0.9 -- to the right ear only, the centre to the left only, and swapped every FX send pair.
-+ * Measured with RECOMP_APU_BIN_STATS. */
++ * Measured with RECOMP_APU_BIN_STATS.
++ * RECOMP_APU_MIXDOWN=<bin>:<left>:<right>,... is what the title's own GP and EP programs do with each bin, for a title
++ * whose programs have been measured; a bin that is not listed is silent. An x before the bin sends it through the
++ * crosstalk canceller of RECOMP_APU_XTALK=<gain>:<pole>:<delay>: each side gets the other side's OUTPUT, <delay>
++ * samples late, through the one-pole low-pass y = pole * y + gain * x. */
++#define XTALK_MAX 64                            /* longest delay, in samples; a power of two */
 +static float s_mix_gain[NUM_MIXBINS][2];
++static uint8_t s_mix_xtalk[NUM_MIXBINS];
++static struct { float gain, pole, lp[2], out[XTALK_MAX][2]; unsigned delay, pos; } s_xt;
 +static int s_mix_ready;
++
++/* 1 when the whole string is a valid list. */
++static int mixdown_parse(const char *e)
++{
++    memset(s_mix_gain, 0, sizeof s_mix_gain);
++    memset(s_mix_xtalk, 0, sizeof s_mix_xtalk);
++    while (*e) {
++        int b, n = 0, x = *e == 'x';
++        float l, r;
++        if (sscanf(e + x, "%d:%f:%f%n", &b, &l, &r, &n) != 3 || b < 0 || b >= NUM_MIXBINS
++            || !(fabsf(l) <= 8.0f) || !(fabsf(r) <= 8.0f))
++            return 0;
++        s_mix_gain[b][0] = l;
++        s_mix_gain[b][1] = r;
++        s_mix_xtalk[b] = (uint8_t)x;
++        e += x + n;
++        if (*e == ',') e++;
++        else if (*e) return 0;
++    }
++    return 1;
++}
++
++static void xtalk_init(void)
++{
++    const char *e = getenv("RECOMP_APU_XTALK");
++    float g, p;
++    unsigned dly;
++    memset(&s_xt, 0, sizeof s_xt);
++    /* The loop gain at DC, (gain / (1 - pole))^2, has to stay under 1 or the canceller runs away. */
++    if (e && sscanf(e, "%f:%f:%u", &g, &p, &dly) == 3 && p >= 0.0f && p < 1.0f && fabsf(g) < 1.0f - p
++        && dly >= 1 && dly < XTALK_MAX) {
++        s_xt.gain = g;
++        s_xt.pole = p;
++        s_xt.delay = dly;
++    }
++}
++
++/* One sample of each side, in place. */
++static void xtalk_sample(float s[2])
++{
++    const float *late = s_xt.out[(s_xt.pos - s_xt.delay) & (XTALK_MAX - 1)];
++    float *out = s_xt.out[s_xt.pos & (XTALK_MAX - 1)];
++    int c;
++    for (c = 0; c < 2; c++) {
++        s_xt.lp[c] = s_xt.pole * s_xt.lp[c] + s_xt.gain * late[c ^ 1];
++        if (fabsf(s_xt.lp[c]) < 1e-9f) s_xt.lp[c] = 0.0f;       /* no denormals in silence */
++        s[c] += s_xt.lp[c];
++    }
++    out[0] = s[0];
++    out[1] = s[1];
++    s_xt.pos++;
++}
 +
 +static void mixdown_init(void)
 +{
 +    const char *e = getenv("RECOMP_APU_MIXDOWN");
 +    int b, evenodd = e && !strcmp(e, "evenodd");
++    xtalk_init();
++    if (e && *e >= '0' && (*e <= '9' || *e == 'x') && strcmp(e, "xbox")) {
++        if (mixdown_parse(e)) {
++            fprintf(stderr, "[APU] stereo mixdown: %s | crosstalk canceller %s\n", e, s_xt.delay ? "on" : "off");
++            s_mix_ready = 1;
++            return;
++        }
++        fprintf(stderr, "[APU] RECOMP_APU_MIXDOWN is not a list of <bin>:<left>:<right>; using xbox\n");
++        memset(s_mix_xtalk, 0, sizeof s_mix_xtalk);
++    }
 +    for (b = 0; b < NUM_MIXBINS; b++) {
 +        float l = 0, r = 0;
 +        if (evenodd) {
@@ -55,14 +157,15 @@ index bd36f2a..840cb6c 100644
  /* GPRST (GP region + 0xFFFC): the GP runs only with both reset bits set, as
   * in xemu's gp_write. Nothing else models the GP, so this is kept for the
   * =auto ack alone. Before the first write the GP counts as running: a title
-@@ -229,6 +268,43 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
+@@ -229,6 +337,44 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
      (void)d;
  }
  
 +/* RECOMP_APU_BIN_STATS=<seconds>: every that many seconds, per mixbin with any signal, its RMS and the RMS of its
 + * sample-to-sample difference (high-frequency content: hiss, crackle) -- which bin a sound or a noise is in, and so
-+ * which ear the even-left/odd-right mixdown below sends it to. Values x1000 of full scale. */
-+static void bin_stats(float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
++ * which ear the mixdown below sends it to -- and the headroom the title set for it (/h<n>: summed at 1 / 2^n).
++ * Values x1000 of full scale. */
++static void bin_stats(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 +{
 +    static int period = -1;
 +    static double sq[NUM_MIXBINS], dq[NUM_MIXBINS];
@@ -88,7 +191,7 @@ index bd36f2a..840cb6c 100644
 +        for (b = 0; b < NUM_MIXBINS; b++) {
 +            double r = sqrt(sq[b] / n) * 1000.0, h = sqrt(dq[b] / n) * 1000.0;
 +            if (r >= 0.05 && len < (int)sizeof line - 40)
-+                len += snprintf(line + len, sizeof line - len, " b%d=%.2f/hf%.2f", b, r, h);
++                len += snprintf(line + len, sizeof line - len, " b%d=%.2f/hf%.2f/h%u", b, r, h, d->vp.submix_headroom[b]);
 +            sq[b] = dq[b] = 0;
 +        }
 +        fprintf(stderr, "%s\n", line);
@@ -99,27 +202,35 @@ index bd36f2a..840cb6c 100644
  void mcpx_apu_dsp_frame(MCPXAPUState *d,
                           float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
  {
-@@ -248,6 +324,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+@@ -248,6 +394,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
  
      int off = (d->ep_frame_div % 8) * NUM_SAMPLES_PER_FRAME;
  
-+    bin_stats(mixbins);
++    bin_stats(d, mixbins);
      if (d->monitor.point != MCPX_APU_DEBUG_MON_VP) {
          for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
              /* Bins 2..31 used to be computed and then dropped on the floor.
-@@ -281,9 +358,10 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+@@ -279,12 +426,16 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+              * mixdown that stops discarding audio. */
+             float left, right;
              if (mcpx_apu_mixdown_all()) {
-                 left = 0.0f;
-                 right = 0.0f;
+-                left = 0.0f;
+-                right = 0.0f;
++                float sum[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };   /* [1]: into the crosstalk canceller */
 +                if (!s_mix_ready) mixdown_init();
                  for (int b = 0; b < NUM_MIXBINS; ++b) {
 -                    if (b & 1) right += mixbins[b][i];
 -                    else       left  += mixbins[b][i];
-+                    left  += s_mix_gain[b][0] * mixbins[b][i];
-+                    right += s_mix_gain[b][1] * mixbins[b][i];
++                    float *t = sum[s_mix_xtalk[b]];
++                    t[0] += s_mix_gain[b][0] * mixbins[b][i];
++                    t[1] += s_mix_gain[b][1] * mixbins[b][i];
                  }
++                if (s_xt.delay) xtalk_sample(sum[1]);
++                left = sum[0][0] + sum[1][0];
++                right = sum[0][1] + sum[1][1];
              } else {
                  left = mixbins[0][i];
+                 right = mixbins[1][i];
 diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
 index c366f49..61f1fc6 100644
 --- a/src/apu/apu_vp.c
@@ -290,7 +401,7 @@ index c2616e8..ba6fcc9 100644
  extern UCHAR                   xbox_HDKey[16];
  extern UCHAR                   xbox_SignatureKey[16];
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index b6e73e0..54145d4 100644
+index b6e73e0..f64e2a7 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
 @@ -976,6 +976,46 @@ static int  bridge_handle_is_async(uint32_t token);
@@ -397,7 +508,43 @@ index b6e73e0..54145d4 100644
      fflush(stderr);
      g_eax = 0;
  }
-@@ -3245,9 +3314,24 @@ static void kernel_vblank_raise(void)
+@@ -2913,6 +2982,27 @@ int xbox_VblankAckWait(volatile uint32_t *pcrtc_intr, volatile uint32_t *pmc_int
+     }
+ }
+ 
++/* RECOMP_VBLANK_PRIO: the Win32 priority of the two threads the vblank runs
++ * on, this file's timer thread and the ack thread its DPC spins on. 15 is
++ * THREAD_PRIORITY_TIME_CRITICAL. Unset or 0 leaves them at normal, where a
++ * busy PC wakes them late: the vblank slips, and with it the frame a title
++ * presents on it. macOS asks for the same thing with a time-constraint
++ * policy (host_time.c). Both sleep between vblanks, so the level takes
++ * nothing from the rest of the PC. */
++static void kernel_vblank_thread_prio(void)
++{
++#ifdef _WIN32
++    const char *e = getenv("RECOMP_VBLANK_PRIO");
++    int prio = e ? atoi(e) : 0;
++
++    if (prio && !SetThreadPriority(GetCurrentThread(), prio)) {
++        fprintf(stderr, "  [NV2A] RECOMP_VBLANK_PRIO=%d refused (error %lu)\n",
++                prio, (unsigned long)GetLastError());
++        fflush(stderr);
++    }
++#endif
++}
++
+ static HANDLE g_vbl_ack_event;
+ /* Vblanks whose ack never came: the bit was left for the next one. Acks
+  * that came after the 2 ms yield, and the latest of them. Reported, and
+@@ -2934,6 +3024,7 @@ static DWORD WINAPI kernel_vblank_ack_thread(LPVOID unused)
+     int r = XBOX_VBL_ACK_ON_TIME;
+ 
+     (void)unused;
++    kernel_vblank_thread_prio();
+     for (;;) {
+         long late_ms;
+ 
+@@ -3245,9 +3336,24 @@ static void kernel_vblank_raise(void)
   * edge, 0 when vblanks are off. */
  #define VBLANK_RESTART_NS 100000000ull
  
@@ -423,7 +570,7 @@ index b6e73e0..54145d4 100644
  }
  
  static int kernel_vblank_tick_ns(uint64_t now_ns, uint64_t *next_due_ns)
-@@ -3500,9 +3584,9 @@ static void bridge_KeConnectInterrupt(void)
+@@ -3500,9 +3606,9 @@ static void bridge_KeConnectInterrupt(void)
          if (vector < XBOX_MAX_VECTORS) {
              g_connected_isr[vector] = interrupt_va;
              fprintf(stderr, "  [KERNEL] KeConnectInterrupt: vector %u -> "
@@ -435,7 +582,15 @@ index b6e73e0..54145d4 100644
              fflush(stderr);
          }
      }
-@@ -4276,6 +4360,14 @@ static NTSTATUS bridge_create_file_impl(
+@@ -3815,6 +3921,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
+     }
+ #endif
+ 
++    kernel_vblank_thread_prio();
+     kernel_timer_loop_ns();
+     return 0;
+ }
+@@ -4276,6 +4383,14 @@ static NTSTATUS bridge_create_file_impl(
              fprintf(stderr, "  [FILE] %s (disp %u opts 0x%X from 0x%08X) -> 0x%08X\n",
                      gpath, (unsigned)disposition, (unsigned)options,
                      g_xbox_kernel_caller, status);
@@ -450,7 +605,7 @@ index b6e73e0..54145d4 100644
      }
      fflush(stderr);
      return st;
-@@ -4777,6 +4869,9 @@ static void bridge_NtReadFile(void)
+@@ -4777,6 +4892,9 @@ static void bridge_NtReadFile(void)
           * whatever precedes the file it actually wants, and a read that stops
           * early looks identical to one that never started -- until you can
           * see where each one landed. */
@@ -508,7 +663,7 @@ index 41d8c21..e1c3be7 100644
          /* 0x58 is MiscFlags (0); DvdRegion is the last field, at 0x5C. */
          { ULONG v = 1; memcpy(blk + 0x5C, &v, 4); }                       /* DVD region 1 */
 diff --git a/src/kernel/nv2a_backend.h b/src/kernel/nv2a_backend.h
-index 87788ed..5babb9a 100644
+index 87788ed..d809d94 100644
 --- a/src/kernel/nv2a_backend.h
 +++ b/src/kernel/nv2a_backend.h
 @@ -28,6 +28,7 @@
@@ -519,7 +674,22 @@ index 87788ed..5babb9a 100644
  
  /* The colour surface being drawn into, in real (anti-aliased) pixels.
   * aa_sx/aa_sy give the anti-aliasing factor, so width/aa_sx is the logical
-@@ -51,6 +52,14 @@ typedef struct {
+@@ -38,6 +39,14 @@ typedef struct {
+     uint32_t pitch;             /* bytes per row */
+     uint32_t bytes_per_pixel;   /* 2 or 4 */
+     uint32_t aa_sx, aa_sy;      /* 1 or 2 each */
++    /* Where the clip rectangle starts. The rectangle is a window onto the
++     * surface, not the surface: a title narrows it for one pass and widens it
++     * again, and everything outside keeps its pixels. */
++    uint32_t clip_x, clip_y;
++    /* clear() only: what the clear covers, real pixels, end exclusive
++     * (SET_CLEAR_RECT, or the clip if the title sent none). It can reach past
++     * the clip; a back end cuts it to the surface it knows. */
++    uint32_t clear_x0, clear_y0, clear_x1, clear_y1;
+ } Nv2aSurface;
+ 
+ /* A texture as the title programmed it. uv in Nv2aVertex are in texels. */
+@@ -51,6 +60,14 @@ typedef struct {
       * a linear texture) and the raw SET_TEXTURE_FILTER word (MIN in bits
       * 16-23). A back end that ignores them samples level 0. */
      uint32_t levels, filter;
@@ -534,8 +704,18 @@ index 87788ed..5babb9a 100644
  } Nv2aTexture;
  
  typedef struct {
-@@ -82,11 +91,112 @@ typedef struct {
+@@ -80,13 +97,122 @@ typedef struct {
+      * that ignores these draws that pass over the whole surface. */
+     uint32_t stencil_enable, stencil_func, stencil_ref, stencil_func_mask;
      uint32_t stencil_write_mask, stencil_fail, stencil_zfail, stencil_zpass;
++    /* SET_POLY_OFFSET_FILL_ENABLE, SET_POLYGON_OFFSET_SCALE_FACTOR and _BIAS
++     * (D3D's ZBIAS): a filled triangle's depth moves by
++     * factor * max(|dz/dx|, |dz/dy|) + units, in units of the depth buffer
++     * and per surface pixel. A title lays a decal -- a projected shadow --
++     * over geometry of the same depth with it; a back end that ignores it
++     * makes the two fight for every pixel. */
++    uint32_t poly_offset_enable;
++    float    poly_offset_factor, poly_offset_units;
  } Nv2aRenderState;
  
 +/* What a vertex carries beyond Nv2aVertex, for back ends that evaluate the
@@ -647,7 +827,7 @@ index 87788ed..5babb9a 100644
  } Nv2aBatch;
  
  typedef struct {
-@@ -112,6 +222,17 @@ void nv2a_backend_register(const Nv2aBackend *backend);
+@@ -112,6 +238,17 @@ void nv2a_backend_register(const Nv2aBackend *backend);
  void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
                                               void (*present_sync)(void));
  
@@ -665,7 +845,7 @@ index 87788ed..5babb9a 100644
  /* Decode a whole texture to 0xAARRGGBB, row-major, width*height entries.
   * Handles every format the executor can sample (swizzled, linear, DXT).
   * Returns 0 if the format is not supported. */
-@@ -127,4 +248,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
+@@ -127,4 +264,12 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out);
   * the semaphore context DMA object through RAMIN. */
  void nv2a_pb_set_semaphore_target(uint32_t guest_va);
  
@@ -679,7 +859,7 @@ index 87788ed..5babb9a 100644
 +
  #endif /* NV2A_BACKEND_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 57e8f8e..d0e3c1d 100644
+index 57e8f8e..267cf8c 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -364,7 +364,7 @@ static struct {
@@ -722,7 +902,43 @@ index 57e8f8e..d0e3c1d 100644
  static void current_surface(Nv2aSurface *out)
  {
      out->color_va        = dma_resolve(s_gpu.color_offset);
-@@ -856,7 +873,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
+@@ -806,6 +823,25 @@ static void current_surface(Nv2aSurface *out)
+     out->bytes_per_pixel = surface_bpp();
+     out->aa_sx           = s_gpu.aa_sx > 1.5f ? 2 : 1;
+     out->aa_sy           = s_gpu.aa_sy > 1.5f ? 2 : 1;
++    out->clip_x          = s_gpu.clip_x;
++    out->clip_y          = s_gpu.clip_y;
++    out->clear_x0 = out->clear_y0 = out->clear_x1 = out->clear_y1 = 0;
++}
++
++/* What CLEAR_SURFACE covers: its own rectangle (inclusive, before
++ * anti-aliasing), not the clip; the clip if the title never sent one. */
++static void clear_rectangle(Nv2aSurface *s)
++{
++    s->clear_x0 = s->clip_x; s->clear_x1 = s->clip_x + s->width;
++    s->clear_y0 = s->clip_y; s->clear_y1 = s->clip_y + s->height;
++    if (s_gpu.clear_rect_set & 1) {
++        s->clear_x0 = (s_gpu.clear_rect_h & 0xFFFF) * s->aa_sx;
++        s->clear_x1 = ((s_gpu.clear_rect_h >> 16) + 1) * s->aa_sx;
++    }
++    if (s_gpu.clear_rect_set & 2) {
++        s->clear_y0 = (s_gpu.clear_rect_v & 0xFFFF) * s->aa_sy;
++        s->clear_y1 = ((s_gpu.clear_rect_v >> 16) + 1) * s->aa_sy;
++    }
+ }
+ 
+ /* Render state in the NV2A's own values, gathered from what the executor
+@@ -839,6 +875,9 @@ static void current_render_state(Nv2aRenderState *r)
+     r->stencil_fail      = s_reg[0x0370 / 4];        /* SET_STENCIL_OP_FAIL */
+     r->stencil_zfail     = s_reg[0x0374 / 4];        /* SET_STENCIL_OP_ZFAIL */
+     r->stencil_zpass     = s_reg[0x0378 / 4];        /* SET_STENCIL_OP_ZPASS */
++    r->poly_offset_enable = s_reg[0x0338 / 4];       /* SET_POLY_OFFSET_FILL_ENABLE */
++    r->poly_offset_factor = reg_f(0x0384);           /* SET_POLYGON_OFFSET_SCALE_FACTOR */
++    r->poly_offset_units  = reg_f(0x0388);           /* SET_POLYGON_OFFSET_BIAS */
+ }
+ 
+ static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb);
+@@ -856,7 +895,7 @@ int nv2a_backend_decode_texture(const Nv2aTexture *tex, uint32_t *argb_out)
      s_gpu.texs[0].color  = tex->color;
      s_gpu.texs[0].addr_u = 3;
      s_gpu.texs[0].addr_v = 3;
@@ -731,7 +947,15 @@ index 57e8f8e..d0e3c1d 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1909,10 +1926,11 @@ static int batch_is_ffp(void)
+@@ -911,6 +950,7 @@ static void clear_surface(uint32_t param)
+         if (!s_gpu.color_offset || !s_gpu.pitch || !s_gpu.clip_h || bpp == 0)
+             return;
+         current_surface(&surf);
++        clear_rectangle(&surf);
+         current_render_state(&rs);
+         s_backend->clear(&surf, &rs, param, s_gpu.clear_color,
+                          s_gpu.zstencil_clear);
+@@ -1909,10 +1949,11 @@ static int batch_is_ffp(void)
   *   colour = scene_ambient + sum_i atten_i * (ambient_i + diffuse_i * max(0, N.L_i))
   * with alpha from SET_MATERIAL_ALPHA. Everything is in eye space.
   *
@@ -746,7 +970,7 @@ index 57e8f8e..d0e3c1d 100644
  #define NV_LIGHTS 8
  
  /* RECOMP_STRIP_ALT_WINDING, off by default: emit every odd triangle of a
-@@ -1931,8 +1949,15 @@ static int strip_alt_winding(void)
+@@ -1931,8 +1972,15 @@ static int strip_alt_winding(void)
      return on;
  }
  
@@ -764,7 +988,7 @@ index 57e8f8e..d0e3c1d 100644
  static int ffp_flip_normals(void)
  {
      static int on = -1;
-@@ -1942,99 +1967,338 @@ static int ffp_flip_normals(void)
+@@ -1942,99 +1990,338 @@ static int ffp_flip_normals(void)
      return on;
  }
  
@@ -1167,7 +1391,7 @@ index 57e8f8e..d0e3c1d 100644
      /* A vertex behind the camera (w < 0) is kept: the clipper cuts it at the
       * near plane, and rejecting it dropped every batch that reached behind
       * the eye -- X-Men Legends' street and sidewalk meshes, which extend past
-@@ -2049,14 +2313,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -2049,14 +2336,85 @@ static int ffp_vertex(uint32_t index, Nv2aVshOutput *out)
      out->pos[2] = clip[2] / w + off[2];
      out->pos[3] = w;
  
@@ -1257,7 +1481,7 @@ index 57e8f8e..d0e3c1d 100644
      return 1;
  }
  
-@@ -2162,6 +2497,13 @@ static int s_xf_no_tex;
+@@ -2162,6 +2520,13 @@ static int s_xf_no_tex;
  #define NV_BACKEND_MAX_VERTS (NV_MAX_INDICES * 3)
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
@@ -1271,7 +1495,7 @@ index 57e8f8e..d0e3c1d 100644
  
  static Nv2aVertex *backend_slot(void)
  {
-@@ -2188,6 +2530,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
+@@ -2188,6 +2553,44 @@ static void backend_from_xf(const Nv2aVshOutput *v, Nv2aVertex *o)
      o->diffuse = pack_color(v->d0);
      o->u = v->tex[0][0] * su;
      o->v = v->tex[0][1] * sv;
@@ -1316,7 +1540,7 @@ index 57e8f8e..d0e3c1d 100644
  }
  
  /* `textured`: the batch carried texture coordinates, so the bound texture is
-@@ -2196,32 +2576,41 @@ static void backend_flush(int textured)
+@@ -2196,32 +2599,41 @@ static void backend_flush(int textured)
  {
      Nv2aSurface surf;
      Nv2aRenderState rs;
@@ -1368,7 +1592,7 @@ index 57e8f8e..d0e3c1d 100644
      note_drawn();
  }
  
-@@ -3335,15 +3724,542 @@ static void xf_set_viewport(void)
+@@ -3335,15 +3747,542 @@ static void xf_set_viewport(void)
      s_xf_o[2] = of[2];
  }
  
@@ -1914,7 +2138,7 @@ index 57e8f8e..d0e3c1d 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3607,6 +4523,16 @@ static void frame_trace_flip(void)
+@@ -3607,6 +4546,16 @@ static void frame_trace_flip(void)
          return;
      }
      if (s_ftrace == 2) {
@@ -1931,7 +2155,7 @@ index 57e8f8e..d0e3c1d 100644
          s_ftrace = 3;
          fprintf(stderr, "[FTRACE] end of frame\n");
          return;
-@@ -3629,8 +4555,15 @@ static void draw_primitive(void)
+@@ -3629,8 +4578,15 @@ static void draw_primitive(void)
      if (!s_gpu.prim || !s_gpu.idx_count)
          return;
      s_gpu.draws++;
@@ -1949,7 +2173,7 @@ index 57e8f8e..d0e3c1d 100644
      s_gpu.verts += s_gpu.idx_count;
  
      /* How many batches carry coordinates at all, and what range they span.
-@@ -3667,6 +4600,19 @@ static void draw_primitive(void)
+@@ -3667,6 +4623,19 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -1969,7 +2193,7 @@ index 57e8f8e..d0e3c1d 100644
              if ((s_gpu.xf_mode & 3) == 2 && s_xf)
                  fprintf(stderr, "[FTRACE]     v0 %g %g %g %g  v1 %g %g  v2 %g %g%c",
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
-@@ -3701,7 +4647,12 @@ static void draw_primitive(void)
+@@ -3701,7 +4670,12 @@ static void draw_primitive(void)
          }
      }
  
@@ -1983,7 +2207,18 @@ index 57e8f8e..d0e3c1d 100644
          static int shown;
          if (shown++ < 6) {
              fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
-@@ -4469,7 +5420,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4401,7 +5375,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+                     param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
+                     s_gpu.clear_color, 10);
+         clear_surface(param);
+-        if (param & 0x01)                         /* Z */
++        /* Z of the software rasteriser: 5 MB nothing reads while a back end
++         * draws, and a title clears depth several times a frame. */
++        if ((param & 0x01) && !backend_draws())
+             zbuf_clear();
+         break;
+ 
+@@ -4469,7 +5445,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_NO_OPERATION:
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
@@ -1996,7 +2231,17 @@ index 57e8f8e..d0e3c1d 100644
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
                  note_unhandled(method, param);   /* as before the hold */
-@@ -4930,6 +5885,8 @@ void nv2a_pb_exec_report(void)
+@@ -4632,6 +5612,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+     case 0x0354: s_gpu.depth_func = param; break; /* DEPTH_FUNC */
+     case 0x035C: s_gpu.depth_mask = param; break; /* DEPTH_MASK */
+     case 0x0214: s_gpu.zeta_offset = param; break;/* SURFACE_ZETA_OFFSET */
++    case 0x0330: case 0x0334: case 0x0338:        /* SET_POLY_OFFSET_*_ENABLE */
++    case 0x0384: case 0x0388:                     /* SET_POLYGON_OFFSET_* */
++        break;                                    /* read from s_reg by current_render_state */
+     case 0x1D8C: s_gpu.zstencil_clear = param; break; /* ZSTENCIL_CLEAR_VALUE */
+ 
+     default:
+@@ -4930,6 +5913,8 @@ void nv2a_pb_exec_report(void)
      fprintf(stderr, "[GPU] vertex programs: %u batches, %u vertices;"
                      " %u triangles dropped behind the eye\n",
              s_gpu.batches_program, s_gpu.verts_program, s_gpu.tris_behind);
@@ -2006,10 +2251,24 @@ index 57e8f8e..d0e3c1d 100644
          fprintf(stderr, "[GPU] fixed-function transform: %u batches\n",
                  s_gpu.batches_ffp);
 diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
-index 5fab4c3..af1fbbe 100644
+index 5fab4c3..16006fd 100644
 --- a/src/kernel/nv2a_pb_scan.c
 +++ b/src/kernel/nv2a_pb_scan.c
-@@ -85,6 +85,14 @@ static uint16_t s_seen_slot[8][0x2000 / 4];
+@@ -59,9 +59,11 @@ static void exec_word(uint32_t subch, uint32_t method, uint32_t param)
+ static int s_exec_enabled = -1;
+ static int s_scan_enabled = -1;
+ 
+-/* Clears the NV2A request bits (xbox_memory_layout.c); called every 256
+- * words while executing, so kickoffs are answered mid-walk. */
++/* Clears the NV2A request bits (xbox_memory_layout.c); called while executing
++ * every 256 commands, and at the command after a kickoff's flush request. */
+ extern void xbox_Nv2aAckBusyBits(void);
++#define NV2A_PFB_WBC        0x100410u
++#define NV2A_PFB_WBC_FLUSH  0x10000u
+ static uint32_t s_ack_tick;
+ 
+ /* Either switch, read once. The answer "not set" has to be cached as well as
+@@ -85,6 +87,14 @@ static uint16_t s_seen_slot[8][0x2000 / 4];
  static void note(uint32_t subch, uint32_t method)
  {
      uint16_t *slot = &s_seen_slot[subch & 7][(method & 0x1FFC) / 4];
@@ -2024,6 +2283,43 @@ index 5fab4c3..af1fbbe 100644
  
      if (*slot) {
          s_seen[*slot - 1].count++;
+@@ -311,7 +321,7 @@ void nv2a_pb_scan(uint32_t put_phys)
+ {
+     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+     uint32_t put = put_phys & PB_PHYS_MASK;
+-    volatile uint32_t *get_reg = NULL;
++    volatile uint32_t *get_reg = NULL, *flush_reg = NULL;
+     uint32_t words = 0, jumps = 0, unknown = 0;
+ 
+     if (!pb_walk_enabled())
+@@ -320,8 +330,10 @@ void nv2a_pb_scan(uint32_t put_phys)
+         s_get = put, s_pend_left = 0;
+         return;
+     }
+-    if (s_exec_enabled)
++    if (s_exec_enabled) {
+         get_reg = xbox_Nv2aRegPtr(NV2A_USER_DMA_GET);
++        flush_reg = xbox_Nv2aRegPtr(NV2A_PFB_WBC);
++    }
+ 
+     pb_consume(mem, put, &words);             /* the method PUT stalled inside */
+ 
+@@ -345,8 +357,13 @@ void nv2a_pb_scan(uint32_t put_phys)
+         }
+         at = s_get;
+ 
+-        /* Keep answering kickoffs while executing; see xbox_Nv2aAckBusyBits. */
+-        if (s_exec_enabled && (++s_ack_tick & 0xFFu) == 0)
++        /* Keep answering kickoffs while executing; see xbox_Nv2aAckBusyBits.
++         * A flush request is answered at the next command: XDK D3D spins on
++         * it at every kickoff, before it even writes PUT, and at one answer
++         * per 256 commands that spin was half of the render thread's time. */
++        if (s_exec_enabled
++                && ((++s_ack_tick & 0xFFu) == 0
++                    || (flush_reg && (*flush_reg & NV2A_PFB_WBC_FLUSH))))
+             xbox_Nv2aAckBusyBits();
+ 
+         if (s_get >= PB_RAM_BYTES) {
 diff --git a/src/kernel/nv2a_vsh_interp.c b/src/kernel/nv2a_vsh_interp.c
 index c7fd25d..4dd776c 100644
 --- a/src/kernel/nv2a_vsh_interp.c
@@ -2339,7 +2635,7 @@ index 94c6b17..63dbb38 100644
           *
           * INTR_SF was defined and never raised, and HcFmNumber only moved when
 diff --git a/src/video/fb_present.c b/src/video/fb_present.c
-index cee70c0..a4e19ac 100644
+index cee70c0..31c1765 100644
 --- a/src/video/fb_present.c
 +++ b/src/video/fb_present.c
 @@ -47,6 +47,32 @@
@@ -2422,3 +2718,39 @@ index cee70c0..a4e19ac 100644
              /* A finished frame, published by the flip. Copied into s_rgb so
               * the dump path and GDI see one consistent image even if the
               * next flip lands mid-blit. */
+@@ -613,17 +658,31 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+             }
+         }
+         {
++            /* The title bar is the title's name. RECOMP_WINDOW_STATS=1 adds the
++             * frame rate and the draw count, for whoever is working on it. */
+             static DWORD t0;
+             static LONG f0;
++            static wchar_t shown[128];
++            static int stats = -1;
+             DWORD now = GetTickCount();
++            if (stats < 0) {
++                const char *e = getenv("RECOMP_WINDOW_STATS");
++                stats = e && *e && strcmp(e, "0") != 0;
++            }
+             if (now - t0 >= 1000) {
+                 LONG f = s_flips;
+                 wchar_t tb[128];
+-                _snwprintf(tb, 127, L"%ls | FPS: %.1f | draws: %ld", s_title,
+-                           t0 ? (f - f0) * 1000.0 / (now - t0) : 0.0,
+-                           (long)s_frame_draws);
++                if (stats)
++                    _snwprintf(tb, 127, L"%ls | FPS: %.1f | draws: %ld", s_title,
++                               t0 ? (f - f0) * 1000.0 / (now - t0) : 0.0,
++                               (long)s_frame_draws);
++                else
++                    _snwprintf(tb, 127, L"%ls", s_title);
+                 tb[127] = 0;
+-                SetWindowTextW(hwnd, tb);
++                if (wcscmp(tb, shown) != 0) {
++                    SetWindowTextW(hwnd, tb);
++                    wcscpy(shown, tb);
++                }
+                 t0 = now; f0 = f;
+             }
+         }

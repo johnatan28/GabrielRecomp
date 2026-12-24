@@ -1,0 +1,47 @@
+id = "VH-012"
+title = "Sustained FPS drop in the second map"
+status = "fix-unverified"
+area = "perf"
+reported = "2026-12-17"
+reported_by = "RecompLauncher player reports (public)"
+needs_human = false
+symptom = "RecompLauncher player reports reduced frame rate in the second level on v0.1.3. The maintainer observed it locally too. GitHub #6 reports no 60 FPS at any time, without a log; do not equate it with this scene yet."
+repro_scenario = ""
+evidence = [
+  "2026-12-17, same local executable, 1x/native/VSync off/nonblocking: maintainer confirmed the drops were gone in the repeated skeleton fight. After the first three ten-second windows, 1x measured 58.6–59.9 FPS (Present 0.13 ms), versus 24–32.3 FPS (Present 17.34–26.03 ms) at 4x. This is a human comparison, not a synchronized replay or a 4x fix. See evidence/run-1x-native-nonblocking and evidence/run-4x-native-nonblocking.",
+  "2026-12-17, local 0.1.4 EU/AU, 4x/native/VSync off, nonblocking readback: maintainer identifies the skeleton fight inside the base as a severe slowdown. Full trace has sustained 24–32.3 FPS windows; at 24 FPS, readback 0.04 ms/flip, total presentation path 26.03 ms/flip, 180 busy flips. A previous 4x/native run with default readback reached 17.4 FPS and 40.47 ms/flip in readback, but routes differ and the raw minima are not a controlled speedup. Evidence archived outside the package under evidence/run-4x-native-nonblocking.",
+  "2026-12-20: current launcher log is byte-for-byte the archived 1x trace; the local package is configured at 2x but has no newer trace. The old present counter covers preparation, blit and DXGI Present together. Instrumented the DXGI call separately for future captures; the archived logs cannot provide that split.",
+  "2026-12-20 local: the separate manual A/B launcher passed native 2x and 3x launch/checkpoint smokes on the RTX 2070 SUPER (UTC run IDs 20261221-010206-smoke-2x-32fc3d and 20261221-010248-smoke-3x-df408a). Same build, settings, checkpoint and back buffer; DXGI telemetry recorded. These are not measurements of the skeleton fight. The installed game and original saves were not changed.",
+  "2026-12-20 local: both human runs closed normally (2x: 20261221-011006-jogo-2x-f83004; 3x: 20261221-010800-jogo-3x-187ef3, UTC). Full windows between the first xmu0_6.xib open and the next M01/VV_R02.GRP.bin open: 2x 59.4–59.5 FPS (4 windows; DXGI Present 0.15–0.16 ms/flip, readback 0.08); 3x 38.7–39.1 FPS (2 windows; DXGI Present 8.65–9.25 ms/flip, readback 0.04). The host wait is observed inside the call, not proof of the GPU/compositor bottleneck. Both used the same binary, checkpoint, adapter, and presenter settings. See logs/verification/2026-12-20-vh012-playtest-ready/manual-ab/comparison.json.",
+]
+repro_gap = "Manual 2x/3x runs now reproduce the scale-sensitive drop in an asset-bracketed encounter interval. There is no synchronized input/camera replay. Collect GPU timings and presentation queue evidence in the same interval before assigning the wait to a graphics pass or the compositor. Do not optimize from the combined boot/menu FPS summary."
+evidence_2026_12_22 = """
+Cause: the generic pixel shader re-read the whole register-combiner setup for every pixel. Each setup in use is now compiled into its own
+shader on a worker thread (16-odd per scene; the generic one is used until it is ready; VH_PS_GENERIC=1 keeps it). Alley save, 4x,
+scripted fight, logs/lab/20261222: old path lows of 43.2 and 44.2 fps with GPU 22 ms (runs 22121102-fightA, 22122249-fightD);
+new path 57.0-60.0 fps with GPU at most 15.5 ms (22121336-fightB, 22122041-fightC). At 6x, unthrottled windows went from 73-74 to
+101-109 fps. The input is scripted, not the player's own fight.
+Same route at 2x, 3x and 4x with the PC idle (22183957-f2x, 22183345-f3x, 22184604-f4x, build 77a6b1b8fecdf165): Hyde fight, roof, the whole
+train (77 s) and 42 s of mission 1 ran at 59.0-60.0 fps in every 10 s window. Frames over 34 ms: 3 at 2x, 7 at 3x, 2 at 4x in about 255 s; the
+longest is one frame of 233 ms in the train, at all three scales, so it is not the renderer. Exit 0, no crash or wild ICALL.
+"""
+evidence_2026_12_23 = """
+Two more causes, both in how frames reach the screen (logs/lab/20261223). All earlier lab runs were windowed; players use fullscreen.
+1. The swap chain had two buffers. The screen holds one for a whole refresh, so a frame that misses it waits for the next, VSync off or not.
+Fullscreen, 60 Hz, a GPU loaded to about 20 ms per frame: two buffers 30.0 fps in every window (23104333-fb2g900k1, 23104908-fb2g900k2),
+three 45.6-53.3 (23104621-fb3g900k1, 23105155-fb3g900k2). Now three.
+2. Each flip waited for the previous frame's copy into guest memory. At the GPU's limit (6x, generic shader, no culling) waiting gave 58.1-60.0
+fps in play and 56 in the menu, skipping a busy copy 60.0 and 75 (23101633-rh-wait1, 23101945-rh-wait2, 23101809-rh-skip1, 23102121-rh-skip2).
+Skipping alone let three frames queue instead of two, one more frame of lag at the same speed, so the queue is capped at two
+(23102802-qwait31, 23102927-qskip31, 23103050-qskip21).
+Together with the shaders of 2026-12-22, alley fight (second level), 4x, fullscreen at 60 Hz, same pad script, runs interleaved: the v0.1.3 back
+end drops to 30.0-32.4 and 44.8 fps (23105955-al-v013gpu-1, 23110412-al-v013gpu-2); the new one stays at 58.1-60.0 (23110204-al-fix16-1,
+23110620-al-fix16-2, build 8569ff6bf7379854). On Microsoft's software renderer, 1x, village gate: 12.4-12.7 fps against 59.7-60.0 (23100131-w013, 23095709-warp1).
+Measured on one PC (RTX 2070 SUPER). The v0.1.3 reports come from Radeon cards, which were not tested.
+"""
+
+[[history]]
+at = "2026-12-22T13:00:00"
+from = "open"
+to = "fix-unverified"
+reason = "pixel shader specialised per combiner setup; measured in the alley fight at 4x, needs the player's run"

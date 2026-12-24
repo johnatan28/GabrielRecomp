@@ -4,12 +4,13 @@
 #include <string.h>
 #include "vh_settings.h"
 
-static const char *const aspect_key[VH_ASPECT_COUNT] = { "fit", "blur", "zoom", "stretch" };
+static const char *const aspect_key[VH_ASPECT_COUNT] = { "fit", "blur", "zoom", "stretch", "native" };
 static const wchar_t *const aspect_label[VH_ASPECT_COUNT] = {
     L"Black bars (original)",
     L"Blurred sides",
     L"Zoom to fill (crops top and bottom)",
     L"Stretch",
+    L"Native 16:9 (experimental)",
 };
 static const int scale_value[] = { 1, 2, 3, 4 };
 static const wchar_t *const scale_label[] = {
@@ -111,7 +112,7 @@ int vh_settings_save(const wchar_t *ini, const VhSettings *s)
         "\r\n"
         "; The game is 4:3. On a wide screen: fit (original black bars), blur (blurred\r\n"
         "; copy of the picture at the sides), zoom (fills, crops top and bottom),\r\n"
-        "; stretch (fills, wider picture).\r\n"
+        "; stretch (fills, wider picture), native (experimental: a wider view).\r\n"
         "aspect = %s\r\n"
         "\r\n"
         "; 1 waits for the monitor's refresh (no tearing). 0 is the original.\r\n"

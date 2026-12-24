@@ -33,12 +33,30 @@ def findings(facts: dict) -> list[str]:
                    "-> a function pointer/global was overwritten (hunt the corruption, not the call site)")
     if facts.get("watchdog") is not None:
         out.append(f"WATCHDOG fired after {facts['watchdog']}s (hang)")
+    if facts.get("frozen"):
+        out.append(f"FROZEN picture: flip count stuck at {facts['frozen']['flips']} for {facts['frozen']['reports'] * 10}s or more "
+                   f"from line {facts['frozen']['line']} while the log went on (hang)")
+    dv = facts.get("d3d_validation") or {}
+    if dv:
+        out.append(f"D3D11 validation: {len(dv)} kind(s) of message, first: {next(iter(dv.values()))[:200]}")
     loops = sorted(((v, k) for k, v in facts.get("file_opens", {}).items() if v >= 200), reverse=True)[:4]
     for v, k in loops:
         out.append(f"file opened {v}x: {k}")
     fs = facts.get("fps_samples") or []
     for s in stalls(fs, 20)[:3]:
         out.append(f"fps under 20 from {s['from_s']}s to {s['to_s']}s (min {s['min_fps']})")
+    if fs:
+        slow = min(fs, key=lambda row: row["fps"])
+        if slow["fps"] < 55 and slow.get("sync_ms") is not None:
+            stat = (f"slowest sampled window: {slow['fps']:.1f} FPS (line {slow['line']}), "
+                    f"sync {slow['sync_ms']:.2f} ms/flip")
+            if slow.get("readback_ms") is not None:
+                stat += (f"; readback {slow['readback_ms']:.2f}, present {slow['present_ms']:.2f} ms/flip, "
+                         f"{slow['busy_flips']} busy flip(s)")
+            if slow.get("dxgi_present_calls") and slow.get("dxgi_present_ms") is not None:
+                stat += (f"; DXGI Present {slow['dxgi_present_ms']:.2f} ms/flip "
+                         f"({slow['dxgi_present_calls']} calls)")
+            out.append(stat)
     hs = facts.get("hitches") or []
     if hs:
         out_n = sum(1 for h in hs if h["outside_ms"] > 0.7 * h["dt_ms"])
@@ -54,6 +72,8 @@ def render_triage(facts: dict, results: list[dict], title: str) -> str:
     L = [f"# Triage: {title}", "",
          f"log lines: {facts['lines']}   window opened: {facts['window_opened']}   "
          f"window closed: {facts['window_closed']}", _fps_line(facts)]
+    if facts.get("gpu"):
+        L.append(f"GPU: {facts['gpu']}")
     if facts.get("gpu_unhandled"):
         L.append(f"NV2A unhandled methods: {facts['gpu_unhandled']['methods']} "
                  f"({facts['gpu_unhandled']['distinct']} distinct)")

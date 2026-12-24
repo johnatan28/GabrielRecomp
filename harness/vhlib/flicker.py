@@ -97,18 +97,24 @@ def analyze(paths: list[Path], thr: int = 24, band: tuple[float, float] = (0.45,
     sizes: dict[tuple[int, int], int] = {}
     vas: dict[str, int] = {}
     lum = []
+    numbers = []
     for f in paths:
         m = NAME.search(f.name)
         vas[m.group(2).upper() if m else "?"] = vas.get(m.group(2).upper() if m else "?", 0) + 1
+        numbers.append(int(m.group(1)) if m else None)
         with Image.open(f) as im:
             sizes[im.size] = sizes.get(im.size, 0) + 1
             lum.append(np.asarray(im.convert("L"), dtype=np.int16))
     main = max(sizes, key=sizes.get) if sizes else None
-    same = [a for a in lum if a.shape == (main[1], main[0])] if main else []
+    same = [(i, numbers[i], a) for i, a in enumerate(lum)
+            if a.shape == (main[1], main[0])] if main else []
     blink, motion = [], []
     h = main[1] if main else 0
     y0, y1 = int(h * band[0]), int(h * band[1])
-    for a, b, c in zip(same, same[1:], same[2:]):
+    triples = [(a, b, c) for a, b, c in zip(same, same[1:], same[2:])
+               if a[1] is not None and b[1] == a[1] + 1 and c[1] == b[1] + 1
+               and b[0] == a[0] + 1 and c[0] == b[0] + 1]
+    for (_, _, a), (_, _, b), (_, _, c) in triples:
         a, b, c = a[y0:y1], b[y0:y1], c[y0:y1]
         bl = (np.abs(b - a) > thr) & (np.abs(b - c) > thr) & (np.abs(a - c) < thr // 2)
         blink.append(float(bl.mean()) * 100.0)
@@ -118,9 +124,11 @@ def analyze(paths: list[Path], thr: int = 24, band: tuple[float, float] = (0.45,
     def blocks(g, B=20):
         hh, ww = g.shape
         return g[: hh // B * B, : ww // B * B].astype(np.float32).reshape(hh // B, B, ww // B, B).mean((1, 3))
-    bm = [blocks(g) for g in same]
+    bm = [blocks(g) for _, _, g in same]
     bblink = []
-    for a_, b_, c_ in zip(bm, bm[1:], bm[2:]):
+    block_by_index = {item[0]: block for item, block in zip(same, bm)}
+    for a, b, c in triples:
+        a_, b_, c_ = (block_by_index[item[0]] for item in (a, b, c))
         bblink.append(int(((np.abs(b_ - a_) > 10) & (np.abs(b_ - c_) > 10) & (np.abs(a_ - c_) < 4)).sum()))
     blink_s = sorted(blink)
     return {
@@ -132,7 +140,9 @@ def analyze(paths: list[Path], thr: int = 24, band: tuple[float, float] = (0.45,
         "blink_pct_median": round(blink_s[len(blink_s) // 2], 4) if blink_s else None,
         "blink_pct_p95": round(blink_s[int(len(blink_s) * 0.95)], 4) if blink_s else None,
         "blink_pct_max": round(blink_s[-1], 4) if blink_s else None,
-        "worst_frames": sorted(range(len(blink)), key=lambda i: -blink[i])[:5],
+        # Legacy index is the start of the triple in the input list, not the blinking frame number.
+        "worst_frames": [triples[i][0][0] for i in sorted(range(len(blink)), key=lambda i: -blink[i])[:5]],
+        "worst_center_frame_numbers": [triples[i][1][1] for i in sorted(range(len(blink)), key=lambda i: -blink[i])[:5]],
         "block_blink_per_frame_median": sorted(bblink)[len(bblink) // 2] if bblink else None,
         "block_blink_per_frame_max": max(bblink) if bblink else None,
         "blocks_total": int(bm[0].size) if bm else None,
@@ -145,7 +155,7 @@ def pacing(paths: list[Path]) -> dict:
     of noise, so only judge gaps of tens of ms: a hitch is a gap well above the median, judder is a bimodal gap pattern."""
     t = [p.stat().st_mtime_ns / 1e6 for p in paths]
     gaps = sorted(b - a for a, b in zip(t, t[1:]))
-    if len(gaps) < 4:
+    if len(gaps) < 4 or gaps[0] <= 0:
         return {}
     med = gaps[len(gaps) // 2]
     return {"fps": round(1000.0 / (sum(gaps) / len(gaps)), 1), "gap_ms_median": round(med, 1),
@@ -161,7 +171,7 @@ def render(r: dict) -> str:
     if r["blink_pct_median"] is not None:
         L.append(f"  blink (pixels that change and come back within 2 frames, lower 55% of the frame): "
                  f"median {r['blink_pct_median']}%  p95 {r['blink_pct_p95']}%  max {r['blink_pct_max']}%  "
-                 f"(frames {r['worst_frames']})")
+                 f"(center frame numbers {r.get('worst_center_frame_numbers', [])})")
         L.append(f"  block blink (20x20 blocks, the measure to trust): median {r['block_blink_per_frame_median']}, "
                  f"max {r['block_blink_per_frame_max']} blocks per frame of {r['blocks_total']}")
         L.append(f"  camera/animation motion: median {r['motion_pct_median']}% of pixels change per frame")

@@ -23,6 +23,20 @@ hypothesis = "HYPOTHESIS: downstream of the USB-model memory corruption (VH-007)
 repro_scenario = ""
 # Scenario to use once the gap below is closed: continue-save
 repro_gap = "Needs the state AFTER Hyde dies. continue-save reaches the START of the Hyde fight (cutscene, attack tutorial, HYDE health bar at ~190 s; run 261204-034257-continue-save-try2 screenshots) but the monkey input does not win the fight, so the state after Hyde dies is never reached. Add a scenario that wins the fight (or a save taken after it) before this can be verified."
+evidence_2026_12_22 = """
+The fight was won twice in the lab (logs/lab/20261222, build 002d4feb95cb857d, 2x, seed at the start of the fight, driven live):
+22165759-boss1 and 22171447-boss2. Both went on through the roof cutscene, the Armory, the train and the mission 1 briefing, boss1 also into
+play, and stayed open about 8 and 16 minutes after Hyde died. xmu0_6.xib was opened 4 and 3 times, no file more than 7 times. The slowest
+10 s window was 46.0 fps in boss1 and 52.2 fps in boss2. vh.py triage passes max_opens_per_file on both logs.
+The save the game wrote after the fight is kept as a seed (logs/lab/20261222/tools/seed_posthyde).
+Control, same day, old build 1bc1688 in the isolated lab. Four won fights straight from the save (runs in VH-003) opened xmu0_6.xib once each.
+With one Main Menu > Continue before the fight, and the memory corruption of VH-007 present (HCCA=00102000), the loop came back: 22223632-lo1
+opened it 854 times in about 60 s, from the moment the fight's opening scene was skipped, and then crashed with an access violation. With two
+or more of those reloads the old build crashed before the fight (22223322-ln1, 22222910-lm1). One run shows the loop; the start of
+the loop differs from the report, which saw it after the boss.
+The same route on build 253d3ae4bce7afe2 with 1, 2 and 12 reloads (22224132-na1, 22224621-na2, 22225145-na12): fight won, xmu0_6.xib
+opened once in each, no wild ICALL, no crash in the 90 s after it, exit 0.
+"""
 
 [[detector]]
 id = "max_opens_per_file"

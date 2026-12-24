@@ -1,0 +1,29 @@
+id = "VH-014"
+title = "Primary and secondary weapon selection not highlighted"
+status = "open"
+area = "gpu"
+reported = "2026-12-17"
+reported_by = "RecompLauncher player reports (public)"
+needs_human = true
+symptom = "RecompLauncher v0.1.3 report: switching the primary and secondary weapons does not highlight the selection."
+repro_scenario = ""
+repro_gap = "Capture the reported UI state in original hardware or xemu and the port. An absent highlight differs from the dark 3D inventory preview (VH-010)."
+evidence_2026_12_22 = """
+Not reproduced in the lab (logs/lab/20261222, runs selold = 0.1.4 test package and sel7 = new build; White held, then right): in both the
+active weapon's oval turns light blue and the other one goes dim, and the inventory list draws the selected name brighter (about
+212/207/206 against 125/112/108). The report is about v0.1.3. Needs the reporter's screenshot, or a reference from the console, before
+any change.
+Lead checked: 22165607-unh (same build, RECOMP_PB_UNHANDLED_ALL=1) lists the 430 GPU methods the executor does not decode and traces two
+frames, one of them with White held. Both frames are made of triangles and strips only, so the switch loses no points or lines there. None of
+the undecoded methods has been tied to the highlight.
+The reported version itself, v0.1.3 (exe e329cca4b17ca132), beside build 253d3ae4bce7afe2, same save and keys. Quick switch (White held,
+22230829-o13w, 22231010-n11w): in both the active oval turns light and the other one fades. Pause > Inventory > Weapons (22231631-o13j,
+22231818-n11j): the selected name peaks at 208/255 and the other owned one at 113 in both. So the highlight is there in v0.1.3.
+HYPOTHESIS, to ask the reporter: in v0.1.3 the preview of the selected weapon is black (VH-010), which could be what "not highlighted" meant.
+"""
+evidence_2026_12_23 = """
+The report came from a Radeon RX 6650 XT, so the picture was checked on a second Direct3D implementation, Microsoft's software renderer: same pad
+script (White held, then right), 1x (logs/lab/20261223). The new build matches the RTX picture within 0.7/255 on average and shows the same
+highlight (23095709-warp1 against 23095851-rtx1). So does v0.1.3's back end on the software renderer (23100131-w013). Direct3D's validation reports
+nothing on this route (23095405-dbg1). The highlight does not depend on something only NVIDIA does; a Radeon was not tested.
+"""

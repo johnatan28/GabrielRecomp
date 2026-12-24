@@ -1,0 +1,40 @@
+id = "VH-015"
+title = "Scoreboard in the title menu closes the game"
+status = "fix-unverified"
+area = "other"
+reported = "2026-12-22"
+reported_by = "lab run, main menu"
+
+# What the player/dev saw, in their words. Then what is NOT known.
+symptom = """
+Title menu > Scoreboard: the window closes at once, with no message. The process ends with exit code 0, so nothing looks like a crash.
+"""
+
+# Pointers to evidence (log names, notes sections, run ids). Never game data.
+evidence = [
+  "22192147-sel1 (logs/lab/20261222, build 77a6b1b8fecdf165): '[KERNEL] launch data page ... path=stats.xbe' then '[EXIT] HalReturnToFirmware routine=2'",
+  "the item (EU/AU 0x000BC380, US 0x000BC0A0) jumps to the code that calls XLaunchNewImage('d:\\stats.xbe'), the disc's Xbox Live score viewer; both addresses were read from both XBEs",
+  "22193237-sel3 (build 4f25718c5ae78f05, with the fix): '[MENU] Scoreboard needs stats.xbe and Xbox Live: ignored', the menu goes on and answers the pad",
+  "22235648-us2 (US disc, packaged build 0.1.4-ebc433e6c753b6c2): the same line in the log, the window stays open, the menu answers the pad, exit 0",
+]
+
+# Working theory. Mark it as a hypothesis until a run or an address proves it.
+hypothesis = "Known cause: stats.xbe is another program, which is not recompiled, for a service that closed in 2010. The item now does nothing, as in the title's own code when its flag 0x00258138 is set (US 0x00257D80)."
+
+# true = a human must confirm the fix by eye/ear (visual/audio): `verified` then also needs --reason.
+needs_human = false
+
+# Scenario in harness/scenarios/ that reproduces it (empty = no scripted repro yet).
+repro_scenario = ""
+
+# Machine-checkable detectors added to the repro scenario's checks when verifying this bug.
+# Example:
+# [[detector]]
+# id = "max_opens_per_file"
+# value = 200
+
+[[history]]
+at = "2026-12-22T22:53:16+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "the menu item is a no-op since a959a17; EU/AU run in the lab, US only read from the XBE"

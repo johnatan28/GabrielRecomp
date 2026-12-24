@@ -69,6 +69,12 @@ int wmain(int argc, wchar_t **argv)
     write_text(ini, "[video]\r\nscale = 7\r\n");
     CHECK(vh_settings_load(ini, &t) == 1 && t.scale == 1);
 
+    write_text(ini, "[video]\r\naspect = native\r\n");
+    CHECK(vh_settings_load(ini, &t) == 1 && t.aspect == VH_ASPECT_NATIVE);
+    SetEnvironmentVariableA("VH_ASPECT", NULL);
+    vh_settings_apply_env(&t);
+    CHECK(env_is("VH_ASPECT", "native"));
+
     /* Environment: what the game reads; a variable already set wins. */
     SetEnvironmentVariableA("VH_SCALE", NULL);
     SetEnvironmentVariableA("VH_ASPECT", "zoom");

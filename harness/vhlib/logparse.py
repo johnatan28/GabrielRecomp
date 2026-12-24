@@ -15,8 +15,17 @@ from collections import Counter
 from pathlib import Path
 
 RE_FPS = re.compile(r"\[D3D11\] ([\d.]+) fps, (\d+) draws, (\d+) tris, (\d+) clears in ([\d.]+) s")
+RE_FLIPS = re.compile(r"^\[GPU\] ([\d.]+) fps \((\d+) flips\)")
+FROZEN_REPORTS = 2      # the toolkit reports every 10 s; one empty window can be a long load
 RE_FPS_EXTRA_OFFSCR = re.compile(r"offscreen-last flips (\d+)")
 RE_FPS_VSH_FAILED = re.compile(r"vsh \d+ \(progs \d+, failed (\d+)\)")
+RE_FPS_SYNC = re.compile(
+    r"\bclear \d+\.\d+ sync (\d+\.\d+)"
+    r"(?: \| readback (\d+\.\d+) present (\d+\.\d+) busy flips (\d+)"
+    r"(?: \| dxgi present (\d+\.\d+) calls (\d+))?)?(?= \||$)")
+RE_GPU_NAME = re.compile(r"^\[D3D11\] GPU: (.+)")
+RE_GPU_LOST = re.compile(r"^\[D3D11\] (Present failed 0x[0-9A-F]+, device 0x[0-9A-F]+.*)")
+RE_D3D_VALIDATION = re.compile(r"^\[D3D11\] validation (\d+) x\d+ severity \d+: (.*)")
 RE_CRASH = re.compile(r"^\[CRASH\] (.*)")
 RE_BUGCHECK = re.compile(r"\*\*\* KeBugCheck(Ex)?: code=0x([0-9A-Fa-f]+)")
 RE_BUGCHECK_EXIT = re.compile(r"^\[EXIT\] KeBugCheck(Ex)? 0x([0-9A-Fa-f]+)")
@@ -70,8 +79,11 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         "wild_icalls": [],          # [{line, target, count}]
         "unimpl": {},               # "op@ADDR" -> hits
         "watchdog": None,           # seconds, if it fired
+        "frozen": None,             # {line, flips, reports}: no new picture in that many 10 s reports, log still growing
         "file_opens": {},           # path -> successful opens
         "file_failures": {},        # "path -> 0xSTATUS" -> count
+        "gpu": None,                # "name (vendor:device), driver, memory" as logged
+        "d3d_validation": {},       # message id -> first text (VH_D3D_DEBUG=1)
         "gpu_unhandled": None,      # {methods, distinct} from the last report
         "contig_peak_kb": None,
         "underruns": {"sdl2": 0, "xa2_lines": 0, "host_starves": 0},
@@ -85,6 +97,7 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
     unimpl: Counter = Counter()
     t_cum = 0.0
     pending_crash: dict | None = None
+    still: dict | None = None
 
     for n, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
@@ -104,18 +117,48 @@ def parse_text(lines, milestones: list[tuple[str, str]] | None = None) -> dict:
         if "[" not in line and "PAD:" not in line:
             continue
 
+        m = RE_FLIPS.match(line)
+        if m:
+            if float(m.group(1)) or m.group(2) == "0":
+                still = None
+            else:
+                still = still or {"line": n, "flips": int(m.group(2)), "reports": 0}
+                still["reports"] += 1
+                if still["reports"] >= max(FROZEN_REPORTS, (f["frozen"] or still)["reports"]):
+                    f["frozen"] = dict(still)
+            continue
+
         m = RE_FPS.search(line)
         if m:
             win = float(m.group(5))
             t_cum += win
             o = RE_FPS_EXTRA_OFFSCR.search(line)
             v = RE_FPS_VSH_FAILED.search(line)
+            s = RE_FPS_SYNC.search(line)
             f["fps_samples"].append({
                 "line": n, "t_end_s": round(t_cum, 1), "fps": float(m.group(1)),
                 "draws": int(m.group(2)), "window_s": win,
                 "offscreen_last": int(o.group(1)) if o else None,
                 "vsh_failed": int(v.group(1)) if v else None,
+                "sync_ms": float(s.group(1)) if s else None,
+                "readback_ms": float(s.group(2)) if s and s.group(2) else None,
+                "present_ms": float(s.group(3)) if s and s.group(3) else None,
+                "busy_flips": int(s.group(4)) if s and s.group(4) else None,
+                "dxgi_present_ms": float(s.group(5)) if s and s.group(5) else None,
+                "dxgi_present_calls": int(s.group(6)) if s and s.group(6) else None,
             })
+            continue
+        m = RE_GPU_NAME.match(line)
+        if m:
+            f["gpu"] = m.group(1)
+            continue
+        m = RE_GPU_LOST.match(line)
+        if m:                           # the picture is frozen from here on, whatever the fps lines say
+            f["crashes"].append({"line": n, "kind": "gpu_lost", "text": m.group(1), "context": []})
+            continue
+        m = RE_D3D_VALIDATION.match(line)
+        if m:
+            f["d3d_validation"].setdefault(m.group(1), m.group(2))
             continue
         if RE_WINDOW_OPEN.search(line):
             f["window_opened"] = True

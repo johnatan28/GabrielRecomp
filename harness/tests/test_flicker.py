@@ -63,6 +63,61 @@ class Flicker(unittest.TestCase):
         self.assertGreater(r["blink_pct_max"], 50.0)
         self.assertEqual(r["block_blink_per_frame_max"], 0)
 
+    def test_numbering_gap_does_not_form_a_blink_triple(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y, v=v: v, None)
+                              for v in (100, 20, 100, 100)])
+            files = flicker.frames(prefix)
+            r = flicker.analyze([files[0], files[1], files[3]])
+        self.assertIsNone(r["blink_pct_max"])
+        self.assertIsNone(r["block_blink_per_frame_max"])
+
+    def test_wrong_size_frame_breaks_blink_triple(self):
+        r = self.run_specs([("00A00000", lambda x, y: 100, None),
+                            ("00A00000", lambda x, y: 20, None),
+                            ("00B00000", lambda x, y: 20, (16, 16)),
+                            ("00A00000", lambda x, y: 100, None)])
+        self.assertIsNone(r["blink_pct_max"])
+        self.assertIsNone(r["block_blink_per_frame_max"])
+
+    def test_duplicate_or_reversed_numbers_are_not_consecutive(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y, v=v: v, None)
+                              for v in (100, 20, 100)])
+            files = flicker.frames(prefix)
+            for selected in ([files[0], files[1], files[1]],
+                             [files[2], files[1], files[0]]):
+                self.assertIsNone(flicker.analyze(selected)["blink_pct_max"])
+
+    def test_reports_actual_center_frame_after_wrong_size_frame(self):
+        with tempfile.TemporaryDirectory() as d:
+            values = [(100, None), (100, None), (100, (16, 16)),
+                      (100, None), (20, None), (100, None)]
+            prefix = make(d, [("00A00000", lambda x, y, v=v: v, size)
+                              for v, size in values])
+            files = flicker.frames(prefix)
+            for i, f in enumerate(files):
+                f.rename(f.with_name(f"dump_{i + 7:05d}_00A00000.bmp"))
+            r = flicker.analyze(flicker.frames(prefix))
+        self.assertEqual(r["worst_frames"], [3])  # input index of triple start
+        self.assertEqual(r["worst_center_frame_numbers"], [11])
+        self.assertIn("center frame numbers [11]", flicker.render(r))
+
+    def test_pacing_does_not_divide_by_zero_for_repeated_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y: 100, None)] * 3)
+            f = flicker.frames(prefix)[0]
+            self.assertEqual(flicker.analyze([f] * 5)["pacing"], {})
+
+    def test_pacing_rejects_partially_repeated_files(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            prefix = make(d, [("00A00000", lambda x, y: 100, None)] * 2)
+            f, g = flicker.frames(prefix)
+            os.utime(f, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(g, ns=(1_016_000_000, 1_016_000_000))
+            self.assertEqual(flicker.pacing([f, f, f, f, g]), {})
+
     def test_pacing_finds_a_hitch_and_a_steady_60(self):
         import os
         with tempfile.TemporaryDirectory() as d:

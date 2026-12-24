@@ -19,6 +19,25 @@ hypothesis = "The XDK's +0.53125 offset left column 0 / row 0 never drawn, so th
 
 repro_scenario = "continue-save"
 
+evidence_2026_12_22 = """
+Lab screenshots of this day (273, at 1x to 6x, menus, cutscenes, village, cathedral): edge rows and columns compared with their
+neighbours; no stray line. The two highest differences are scene content at the right edge and the scaled border of the letterbox.
+"""
+
+evidence_2026_12_23 = """
+The maintainer's word on 0.2.0-1a5edc17ddef1a4f, 4x, native 16:9, in a window (session 20261223-202409-hyde-4x-66c2bd, with a screenshot): still there,
+"since the beginning". The paragraph above was wrong: what it calls the scaled border of the letterbox is this bug.
+In the screenshot the line is two pixels wide, at the picture's left edge, over the black bars, in the colours of the scene behind them. The bars are
+quads from x = 0.53 to 640.53 (frame trace, 23193540-txa). Snapped to 1/16 that is half a guest pixel in: pixel 0 is covered at 1x, but at 4x the half
+pixel is two columns of its own, and they were left uncovered. The same holds for the top row of a full-screen fade.
+Fix: above 1x, a position within the first half pixel is the edge itself (edge_snap in d3d11_backend.c).
+backend_surface_test.c draws such a quad on WARP: at 4x the left column and the top row were a blend with the old picture before, and are clean now.
+In the game, left column of the upper bar in the roof scene, mean brightness: 32 and 15 for the first two columns before (23174745-sg1t0), 0 and 0 with
+the fix (23200004-pu1). The shipping exe on the screen, 23205235-fv5: all four edges are black at 12, 30 and 45 s.
+The maintainer, asked whether the line was gone, after playing 0.2.0-4489af8d918525c8 at 4x, native 16:9, fullscreen (20261224-011112-hyde-4x-98518b):
+'nenhum bug da cutscene, perfeito, audio e tudo mais.'
+"""
+
 [[detector]]
 id = "screenshot_edge_clean"
 max_mean_diff = 40
@@ -28,3 +47,15 @@ at = "2026-12-04T00:00:00"
 from = "open"
 to = "fix-unverified"
 reason = "edge snap fix in 1dc1bfe; user has not confirmed in play"
+
+[[history]]
+at = "2026-12-23T20:24:00+00:00"
+from = "fix-unverified"
+to = "open"
+reason = "the maintainer still sees it at 4x (20261223-202409-hyde-4x-66c2bd)"
+
+[[history]]
+at = "2026-12-23T23:05:00+00:00"
+from = "open"
+to = "fix-unverified"
+reason = "the half pixel the XDK adds is several columns above 1x; edge_snap puts such an edge on the surface's edge. Needs the maintainer's word"

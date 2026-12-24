@@ -403,3 +403,118 @@ be last); the counter `offscreen-last flips` on the fps line says it has not hap
 Open: user reports background audio crackle and flickering shadows in mission 1 -- the APU's
 output WAV (RECOMP_AUDIO_WAV) shows no dropouts or clicks and the host never starved; not
 reproduced.
+
+## How frames reach the screen: three buffers, no wait for the copy — 2026-12-23
+
+Player reports say the frame rate drops in the second level (VH-012). Every lab run until now was windowed and set
+`VH_READBACK=nonblocking`, which players do not get. Three things in `d3d11_backend.c` changed:
+
+- **Three back buffers instead of two.** With a flip-model swap chain the screen holds one buffer for a whole refresh. With two, the
+  only free one is that buffer, so a frame that misses a refresh waits for the next, `VSync` off or not. Fullscreen at 60 Hz with a
+  GPU at ~20 ms per frame: 30.0 fps with two, 48 with three.
+- **A busy copy is skipped, not waited for** (`VH_READBACK=wait` brings the wait back). The copy into guest memory only serves dumps
+  and guest code that reads the frame.
+- **At most two frames queue for the GPU** (`VH_FRAME_QUEUE`). The wait used to cap that by accident; without it Windows allows
+  three, which measured the same speed and one more frame of lag.
+
+Lab aids that came with it: `VH_GPU=warp` draws with Microsoft's software renderer (a second opinion on the picture; the village gate
+matched the RTX within 0.7/255 on average), `VH_D3D_DEBUG=1` logs the runtime's validation (none in the menu and the village; a wrong
+call put in on purpose was reported), and the log now names the GPU, its driver and a lost device.
+
+## The executor drops points and lines, and this title loses nothing by it — 2026-12-23
+
+`nv2a_pb_exec.c` draws triangles, strips, fans and quads; primitive types 1–4 fall through its switches. Counted per type on the EU/AU disc:
+the alley fight sends none, the cathedral (save to the chandelier crossing) sends one line strip per frame in some scenes, always the same:
+90 vertices, fixed function, opaque, width 1. Its vertices are a unit wire sphere, three circles of 30 in red, green and blue, and its
+modelview has a zero 3x3 part, so every vertex lands on one point. It is a developers' gizmo switched off by scale, invisible on the console too.
+
+Drawing lines as thin rectangles worked in the lab (the triangle clipper needs no change: a constant screen offset is linear in clip space)
+and showed nothing new, so it is not in the build. If a scene turns up with a line whose vertices differ, start from there.
+
+## The picture freezes, the music goes on: a lost update in DirectSound (VH-016) — 2026-12-23
+
+What a frozen process looks like: `[GPU] 0.00 fps (N flips)` with the same N every 10 s while the `[READ]` lines of the music stream go on.
+The harness now calls that a hang (`no_hang`, and "FROZEN picture" in triage).
+
+Chain, read from the live process (EU/AU addresses; scripts and output in `logs/lab/20261223/vh016-hang/`):
+
+1. The game's thread sits in `0x00101FF0`: stop a sound, then poll its status until it has stopped. Every sound that is stopped by hand goes through it.
+2. The voice had ended, and the APU model reported it every frame, in turn with 11 others. DirectSound's interrupt (`0x001E42AB` > `0x001E3B05`)
+   frees an ended voice only while the counter at `CMcpxAPU+0x84` is 0: somebody walking the voice lists has it above 0.
+3. The counter was stuck at 1 with nobody inside. It is a plain `inc`/`dec` at 16 places, all at raised IRQL. On the console the one CPU keeps the
+   deferred routine (DPC, `0x001E39D8`) out while a thread is raised. Here the DPC runs on the timer thread, beside the game's thread, and one of
+   the two updates was lost.
+
+Writing 0 to the counter in the frozen process freed all the voices at once and the game went on.
+
+Fix: `RECOMP_DISPATCH_GATE=1`, the toolkit's one-CPU gate, is now a launch default. `RECOMP_GUEST_LOCK` does not cover this: it orders the guest's
+threads among themselves, and a DPC never takes it. To force the race, hold each of the 16 values for 100 us between the read and the write: with the
+gate off the game froze four times out of four (the alley fight twice, the scene after the chandelier jump, the blow that ends the Hyde fight); with it
+on the counter always came back to 0 and all four went through. The lost update itself shows nothing: the freeze comes later, at the next forced stop.
+
+The three `cli`/`sti` pairs in the image need nothing: a boot-time code patch, an IDT setter nobody calls, and a consistent read of the USB frame clock.
+
+## What the render thread was waiting for: a flush answered once per 256 commands — 2026-12-23
+
+XDK D3D's KickOff (EU `sub_001530A0`, US `sub_00152D20`) sets PFB `0x100410` bit 16 and spins until it clears, before it writes `DMA_PUT`. On the
+console that is a write-buffer flush, microseconds. Here host memory is coherent and there is nothing to flush, but the bit was cleared only by the
+GPU thread: once per pass and, inside a walk, once per 256 commands. A long command in between held the answer longer. About 22 kickoffs a frame,
+0.12 ms each.
+
+It hid well: a sampler shows the title's own function as the hottest one (64 % of the render thread's working samples in the Hyde cutscene), which
+reads as "the game is heavy". A tight self-loop on a register address is a wait, not work.
+
+- `nv2a_pb_scan.c`: a pending flush is answered at the walk's next command. Reading the register costs one load per command; the answering pass, which
+  reads the clock, still runs only when asked or every 256 commands.
+- `nv2a_pb_exec.c`: the software depth buffer (1280x1024 floats) is cleared only when the software rasteriser draws. It was three clears a frame,
+  0.3 ms each, on the same thread that owes the answer.
+
+| Switched inside one run, 4x fullscreen | before | after |
+|---|---|---|
+| Render thread, share of one core (`ab1a`) | 33 % | 16 % |
+| Frames of 25 ms or more, per minute (`ab1a`) | 11.8 | 2.1 |
+| The same with 16 busy processes (`ab1load`) | 160 | 69 |
+| Mission 1 with 16 busy processes (`ab1load`), in 20 s | 106 | 15 |
+
+`ab1a` and `ab1load` compare against no wait at all; `ab2a` shows the shipped form does as well (0.16 ms of wait left per frame, render thread 15 % in
+both). The generated code did not change, so neither did its hashes. Tests: `harness/tests/test_toolkit_gpu_thread.py`.
+
+Measuring on a PC in use: a comparison between runs means little, because a browser tab or another game moves the numbers more than the change does.
+Switch the behaviour every few seconds inside one run and count per phase.
+
+## A click for every late wake-up: the sound thread's priority — 2026-12-23
+
+The APU frame thread makes the sound a few milliseconds ahead of the device. At normal priority a busy PC woke it later than that and the device ran
+dry: `[XA2] underrun`, a click. The count follows the load of the PC: none on the Hyde route with the PC free, 78 with 16 busy processes.
+
+`RECOMP_APU_PRIO=15` (time-critical, now set by the exe) ends it. Switched every 4 s inside one run under that load plus a compiler, 36 phases each: 111 underruns at
+normal, none at 15 (`au1a`); none in the 69 phases of the next run (`au1b`). Frame times did not change. The thread takes 5-10 % of one core and sleeps
+between frames. The vblank threads got the same treatment before (`RECOMP_VBLANK_PRIO`).
+
+## A clip is not a surface: cutscenes that stood still — 2026-12-23
+
+Reported again on 0.2.0-1a5edc17: in the Hyde cutscene the picture freezes when the camera is about to change, with the sound going on, at a steady 60 fps.
+
+- Recorded at the swap chain (`23192956-tua`, `23193540-txa`): in 7 stretches of the scene, about 29 of 68 s, every picture equals the one three frames before. The
+  title draws new frames all along; its three back buffers (`0x80448000`, `0x80574000`, `0x806A0000`) each keep an old one.
+- The frame trace shows what those shots have in common: near the end of the frame the title narrows `SET_SURFACE_CLIP` to 639x340 at (0,68) and blends the
+  last frame over this one (constant alpha), then widens the clip to 640x480 for the black bars.
+- `target_get` took the clip for the surface's size. Each change dropped the target and refilled a new one from guest memory, which holds what the
+  readback left there three frames ago. The merge of 126x126 into 128x128 (`VH_MERGE_PX`, 2026-12-05, the shadow maps) was the same defect, patched for that size only.
+- Now a surface is its address, pitch and format. `Nv2aSurface` carries the clip's origin; the back end sets it as the scissor, and the target only grows.
+  `VH_MERGE_PX` is gone. A clear covers `SET_CLEAR_RECT`, cut to the surface; the title has only sent whole ones so far.
+- With it: `23194629-tya` (the scene) and `23195125-trm3` (roof, train, 40 s of mission 1) have no repeated stretch.
+
+The thin line at the left (VH-004) is another thing: the bars start at x = 0.53, half a guest pixel in, which is two uncovered columns at 4x. `edge_snap` puts
+an edge within the first half pixel on the surface's edge above 1x.
+
+What the frame times could not see: the frames were on time, and old. To check a picture that "freezes", compare each picture with the ones before it.
+Tests: `harness/tests/test_backend_surface.py` (the back end on WARP), `pb_clip_test.c`.
+
+## The gate in slices is the title's own effect — 2026-12-23
+
+In the scene before the gate of mission 1 (`M01/TF_R03`), the posts and the rocks behind the red mist look cut into horizontal slices, each moved sideways.
+It is not a defect of the renderer. `sub_00070B50` copies the screen to another buffer and draws it back as a grid of 20 columns by 32 strips, shifted
+by `0.01 * sin(1000 deg * row / 32 + phase)` of the half-size copy, at most 3.2 of its pixels, the sign alternating from column to column. The offset is computed
+once per strip, and the original code stores that one value in the upper and the lower vertex (`fst [esi-8]` at `0x00070DA8`, `fstp [esi-8]` at
+`0x00070DAE`), so neighbouring strips do not meet. The vertices captured in `23203359-cs3` show the same numbers. Higher resolutions make the steps sharper.

@@ -3,7 +3,7 @@
  *
  *   [video]
  *   scale = 1          ; 1 = original 640x480 ... 4 = 2560x1920
- *   aspect = fit       ; fit (original black bars), blur, zoom, stretch
+ *   aspect = fit       ; fit (original black bars), blur, zoom, stretch, native
  *   vsync = 0
  *   fullscreen = 0
  *
@@ -15,7 +15,7 @@
 
 #include <wchar.h>
 
-enum { VH_ASPECT_FIT, VH_ASPECT_BLUR, VH_ASPECT_ZOOM, VH_ASPECT_STRETCH, VH_ASPECT_COUNT };
+enum { VH_ASPECT_FIT, VH_ASPECT_BLUR, VH_ASPECT_ZOOM, VH_ASPECT_STRETCH, VH_ASPECT_NATIVE, VH_ASPECT_COUNT };
 enum { VH_LANGUAGE_DEFAULT, VH_LANGUAGE_SPANISH, VH_LANGUAGE_COUNT };
 
 typedef struct {
