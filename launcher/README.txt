@@ -50,12 +50,13 @@ To uninstall, delete this folder.
 
 Known problems in this version
 ------------------------------
-- Fixed in 0.2.0: a freeze in which the picture stopped while the music went on.
+- Fixed in 0.2.0: a freeze in which the picture stopped while the music went on, cutscenes in which the picture
+  stood still or jumped back at camera changes, and the thin line at the left edge above 1x.
 - Changed in 0.2.0 and measured in test runs, but not confirmed by players yet: frame rate in fights and in
   fullscreen, music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, and stutter and
   crackling sound, mainly when other programs keep the PC busy. Please report what you see and hear.
 - Fixed in 0.1.3 and now measured in test runs, also not confirmed by players: the crash and the music-loading
-  loop around the Hyde fight, and the line along the frame edges.
+  loop around the Hyde fight.
 - Still open: a freeze at the chandelier in the first level (the freeze fixed in 0.2.0 can happen right after that
   jump, but the player's log was never seen), and the selected weapon not being highlighted, which could not be
   reproduced. A log and a picture would help.
