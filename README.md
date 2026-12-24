@@ -52,7 +52,28 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. Version 0.2.0 fixes a freeze in which the picture stopped while the music went on, and cutscenes whose picture stood still at camera changes. It also changes the frame rate in fights and in fullscreen, the music and sound levels, moving shadows, the dark 3D weapon previews in the inventory, and stutter and crackling sound, mainly on a busy PC. The line along the left edge, which 0.1.3 fixed only at 1x, is fixed at the higher resolutions too. The fixes already in 0.1.3 for the crash and the music-loading loop around the Hyde fight now have test runs behind them. All of this was measured in test runs. The maintainer also played the Hyde fight, the scene after it and the start of the first mission at 4x and found nothing wrong; other players have not confirmed it yet. Two reports are still open: a freeze at the chandelier in the first level (the freeze fixed here can happen right after that jump, but the player's log was never seen), and the selected weapon not being highlighted, which could not be reproduced. Native 16:9 and the Spanish option (Europe/Australia disc) are experimental. A full playthrough is not verified for any copy. Bug reports with the logs (`recompdata\logs`) are welcome.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress, and a full playthrough is not verified for any copy. The latest version is **0.2.0**.
+
+**New in 0.2.0**
+
+- Fixed a freeze in which the picture stopped while the music went on.
+- Fixed cutscenes whose picture stood still, or jumped back to the previous camera, while the sound went on.
+- Fixed the thin line at the left edge of the picture at 2x and above.
+- Higher and steadier frame rate: a fullscreen fight that fell to 30–32 FPS in 0.1.3 at 4x now stays at 58–60 on the test PC (GeForce RTX 2070 SUPER).
+- Less stutter and crackling sound, mainly on a busy PC.
+- Music and 3D sound at the levels measured from the game's own sound program, steadier moving shadows, and 3D weapons in the inventory that are no longer black.
+- The window title no longer shows the frame rate and draw count.
+
+The maintainer played the Hyde fight, the scene after it and the start of the first mission at 4x and found nothing wrong. The rest was measured in test runs; other players have not confirmed it yet.
+
+**Still open**
+
+- A freeze at the chandelier in the first level was reported. The freeze fixed in 0.2.0 can happen right after that jump, but the player's log was never seen.
+- The selected weapon was reported as not highlighted. It could not be reproduced.
+- Radeon and Intel graphics cards and laptops were not tested.
+- Native 16:9 and the Spanish option (Europe/Australia disc) are experimental.
+
+Bug reports with the logs (`recompdata\logs`) are welcome.
 
 You will need:
 
@@ -79,11 +100,11 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | 🧪 | **3** | Library identification & calling-convention recovery — 13,354 ABI entries (1,476 `thiscall`) | ✅ Done |
 | ⚒️ | **4** | Lift to C — **13,365/13,365** functions, 0 failed, ~1.36M lines of C; native `GabrielRecomp.exe` builds with MSVC | ✅ Done |
 | 🌕 | **5** | Boot bring-up: kernel bridge ✅, file I/O ✅, **logos, copyright and the full intro movie on screen** ✅, menus + controller ✅, **first level (Notre Dame) playable on screen** ✅ | ✅ Done |
-| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; gameplay ~58 fps (60 Hz vsync) at 1× and 2× (CPU rasteriser: ~4) | ✅ Done |
+| ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; 58–60 fps in fullscreen up to 4× on the test PC (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music plays, balance against the console not confirmed), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
-| 🏰 | **7** | Playable start-to-finish + extras: native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
-| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0, v0.1.1, v0.1.2 and v0.1.3 ✅, RecompLauncher listing ✅ | 🟡 In progress |
+| 🏰 | **7** | Playable start-to-finish + extras: all 90 rooms of the Europe/Australia disc load ✅, full playthrough ⬜, native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
+| 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0 to v0.1.3 and v0.2.0 ✅, RecompLauncher listing ✅ | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
 
@@ -196,7 +217,7 @@ build\Release\GabrielRecomp.exe
 |---|---|
 | `VH_SCALE=2` | internal resolution ×2 (1–4; 1 = original 640×480) |
 | `VH_VSYNC=1` | present with vsync |
-| `VH_ASPECT=native` | experimental title-native 16:9 with the D3D11 presenter; also available in the options window. Original 4:3 remains the default. Gameplay, HUD and movies still need visual validation. |
+| `VH_ASPECT=native` | experimental title-native 16:9 with the D3D11 presenter; also available in the options window. Original 4:3 remains the default. Movies, menus, the first level, the Hyde fight and the start of the first mission were checked on the Europe/Australia copy; the rest was not. |
 | `VH_READBACK=wait` | wait for the frame's copy into guest memory, as up to 0.1.3. By default a copy the GPU has not reached is skipped until it has. `sync` copies the current frame at once |
 | `VH_FRAME_QUEUE=1` | frames that may wait for the GPU (1–3, default 2): fewer answers the pad sooner, more hides uneven frames |
 | `VH_GPU=default` | on a PC with two GPUs, take the one Windows hands out instead of the fast one; `warp` = Microsoft's software renderer, to compare pictures |

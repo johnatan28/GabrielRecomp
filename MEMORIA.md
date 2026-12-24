@@ -2,9 +2,9 @@
 
 Estado por marcos. Sem segredos. Atualizar a cada marco e antes de encerrar.
 
-## Estado atual — 23/12/2026 (candidata 0.2.0)
+## Estado atual — 23/12/2026 (0.2.0, commit da release)
 
-Autorizado: editar o worktree. **Sem push, tag ou release sem OK do usuário.** Checkpoint anterior às mudanças: `logs/checkpoints/20261222-antes-correcoes/`.
+Autorizado: editar o worktree. **Sem push, tag ou release sem OK do usuário.** Publicação da 0.2.0 autorizada por ele em 23/12, com o README atualizado e sem contadores de desenvolvimento no título da janela. Checkpoint anterior às mudanças: `logs/checkpoints/20261222-antes-correcoes/`.
 
 **Autorizado pelo usuário em 22/12, 16h45:** abrir o jogo pelo `lab.py` isolado (a trava do `harness/README.md` continua valendo para `run`, `bug verify`, `session start` e `play`) e commit local, sem push.
 
@@ -56,8 +56,9 @@ Autorizado: editar o worktree. **Sem push, tag ou release sem OK do usuário.** 
 - **Linhas e pontos:** o executor não desenha os tipos 1–4. Contado em 23/12: só aparece uma esfera de arame de depuração com escala zero, invisível também no console. Diff testado e não usado: `logs/lab/20261223/tools/nv2a-lines-not-shipped.diff`.
 - **Portão da missão 1 fatiado em faixas:** é efeito do próprio jogo (`sub_00070B50`), não defeito nosso. Ver `context/03-boot-notes.md`.
 - **Teste do usuário em 23/12, 17h24 (`20261223-202409-hyde-4x-66c2bd`, build das 15h46, 4x em janela no monitor de 165 Hz):** "gameplay tudo foi lindo nada de lagar"; a cutscene do Hyde travava e a linha aparecia (causas acima); no trem "do nada o som dele sumiu". No log dele a cena do trem dura 5 s, contra 76 s aqui, sem erro. Start encerra a cena 0,3-0,4 s depois de apertado, a partir de uns 3-4 s (`23204919-sc1`); A, B, X, Y e Back não. Era isso: na sessão das 22h11 os botões foram gravados, e ele apertou Start 7,9 s depois do começo da cena.
+- **Título da janela:** o toolkit mostrava `FPS` e `draws` a todo jogador. Agora só com `RECOMP_WINDOW_STATS=1`.
 - **Teste do usuário em 23/12, 22h11 (`20261224-011112-hyde-4x-98518b`, build `0.2.0-4489af8d918525c8`, 4x, 16:9 nativo, tela cheia em 2560x1440):** "nenhum bug da cutscene, perfeito, audio e tudo mais." No log: luta, telhado inteiro e 84 s da missão 1 a 59,9-60 FPS; 1 falha de som de 28 ms aos 131 s, que ele não notou. VH-004 e VH-008 seguem `fix-unverified` porque `verified` exige `bug verify`, bloqueado pela trava do harness. Os outros bugs não foram cobertos por essa sessão.
-- **Próximos passos:** (1) o pacote de release é refeito no commit que contém esta linha: comparar com o validado (`0.2.0-4489af8d918525c8`), só podem mudar `README.txt` e `runtime/build_id.txt`; id, tamanho e SHA-256 ficam em `dist/RELEASE-NOTES-v0.2.0.md`; (2) com esse zip, repetir a atualização a partir da v0.1.3 (`upd3.py`, `RC=rc6`); (3) **pedir o OK** para push, release em rascunho e publicação, e depois para as respostas de `dist/RESPOSTAS-v0.2.0.md`; (4) depois da 0.2.0: medir no jogo a leitura nova dos comandos gráficos (`bin/wk1`, `labsrc/nv2a_pb_*_run.c`), até aqui só validada em teste sintético.
+- **Próximos passos:** (1) publicar a 0.2.0 com o zip feito neste commit (id, tamanho e SHA-256 nas notas da release), tag neste commit; (2) mostrar a ele as respostas de `dist/RESPOSTAS-v0.2.0.md` antes de postar; (3) depois da 0.2.0: medir no jogo a leitura nova dos comandos gráficos (`bin/wk1`, `labsrc/nv2a_pb_*_run.c`), até aqui só validada em teste sintético.
 - **A perguntar:** se ele joga no monitor de 165 Hz, 60 quadros por segundo não se dividem por igual (3-3-3-2). O modo de taxa variável exigiria `ALLOW_TEARING` na apresentação; só fazer se ele ainda sentir tremor.
 
 ## Pausa de 21/12 (histórico)
