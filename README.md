@@ -201,6 +201,7 @@ build\Release\GabrielRecomp.exe
 | `VH_FRAME_QUEUE=1` | frames that may wait for the GPU (1–3, default 2): fewer answers the pad sooner, more hides uneven frames |
 | `VH_GPU=default` | on a PC with two GPUs, take the one Windows hands out instead of the fast one; `warp` = Microsoft's software renderer, to compare pictures |
 | `VH_GPU_TIME=1` | add the GPU's time and the frames in its queue to the ten-second stats |
+| `RECOMP_WINDOW_STATS=1` | show the frame rate and the draw count in the window title |
 | `VH_D3D_DEBUG=1` | log Direct3D validation messages (needs the Windows optional feature *Graphics Tools*) |
 | `VH_PRESENT=toolkit` | let the toolkit window present instead of the renderer's swap chain |
 | `VH_RENDERER=cpu` | toolkit CPU rasteriser instead of Direct3D 11 (slow, for comparison) |

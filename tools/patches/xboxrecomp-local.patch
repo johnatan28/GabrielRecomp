@@ -2635,7 +2635,7 @@ index 94c6b17..63dbb38 100644
           *
           * INTR_SF was defined and never raised, and HcFmNumber only moved when
 diff --git a/src/video/fb_present.c b/src/video/fb_present.c
-index cee70c0..a4e19ac 100644
+index cee70c0..31c1765 100644
 --- a/src/video/fb_present.c
 +++ b/src/video/fb_present.c
 @@ -47,6 +47,32 @@
@@ -2718,3 +2718,39 @@ index cee70c0..a4e19ac 100644
              /* A finished frame, published by the flip. Copied into s_rgb so
               * the dump path and GDI see one consistent image even if the
               * next flip lands mid-blit. */
+@@ -613,17 +658,31 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+             }
+         }
+         {
++            /* The title bar is the title's name. RECOMP_WINDOW_STATS=1 adds the
++             * frame rate and the draw count, for whoever is working on it. */
+             static DWORD t0;
+             static LONG f0;
++            static wchar_t shown[128];
++            static int stats = -1;
+             DWORD now = GetTickCount();
++            if (stats < 0) {
++                const char *e = getenv("RECOMP_WINDOW_STATS");
++                stats = e && *e && strcmp(e, "0") != 0;
++            }
+             if (now - t0 >= 1000) {
+                 LONG f = s_flips;
+                 wchar_t tb[128];
+-                _snwprintf(tb, 127, L"%ls | FPS: %.1f | draws: %ld", s_title,
+-                           t0 ? (f - f0) * 1000.0 / (now - t0) : 0.0,
+-                           (long)s_frame_draws);
++                if (stats)
++                    _snwprintf(tb, 127, L"%ls | FPS: %.1f | draws: %ld", s_title,
++                               t0 ? (f - f0) * 1000.0 / (now - t0) : 0.0,
++                               (long)s_frame_draws);
++                else
++                    _snwprintf(tb, 127, L"%ls", s_title);
+                 tb[127] = 0;
+-                SetWindowTextW(hwnd, tb);
++                if (wcscmp(tb, shown) != 0) {
++                    SetWindowTextW(hwnd, tb);
++                    wcscpy(shown, tb);
++                }
+                 t0 = now; f0 = f;
+             }
+         }
