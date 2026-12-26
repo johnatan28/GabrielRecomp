@@ -1,0 +1,45 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Van Helsing",
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/johnatan28/GabrielRecomp/releases/latest"
+    },
+    {
+      "label": "RecompLauncher",
+      "url": "https://recomplauncher.com/game/gabrielrecomp"
+    }
+  ],
+  "maintainers": [
+    {
+      "link": "https://github.com/johnatan28",
+      "name": "johnatan28"
+    }
+  ],
+  "notes": "Playable start to finish in maintainer tests; rough edges remain. The release recognizes the exact USA, Europe/Australia, and original 741 executables.",
+  "original": [
+    {
+      "region": "USA",
+      "serial": "VU-041"
+    },
+    {
+      "region": "Europe/Australia",
+      "serial": "VU-041"
+    }
+  ],
+  "project": "GabrielRecomp",
+  "status": "playable",
+  "system": "Xbox",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "Xboxrecomp",
+  "type": "recomp",
+  "wikidata": "Q7913391"
+}
