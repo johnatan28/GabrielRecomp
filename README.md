@@ -52,7 +52,7 @@ It is a **static recompilation**: the game's own x86 code is translated **ahead 
 ## 🎮 How to play
 
 > [!IMPORTANT]
-> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress, and a full playthrough is not verified for any copy. The latest version is **0.2.0**.
+> **[Test releases](https://github.com/johnatan28/GabrielRecomp/releases/latest).** This is a work in progress. It is playable start to finish in maintainer tests, with rough edges remaining; other copies and PCs may vary. The latest version is **0.2.0**.
 
 **New in 0.2.0**
 
@@ -80,7 +80,7 @@ You will need:
 | | |
 |---|---|
 | 🎯 **Game** | *Van Helsing* for the **original Xbox** (Title ID `56550029`). The serial alone does not confirm compatibility. |
-| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. The release recognizes the exact USA, Europe/Australia, and original 741 executables. A full playthrough is not verified for any copy. |
+| 💿 **Your copy** | A dump of **your own disc**: a full ISO, an XISO, or an extracted folder with `default.xbe` + `data/` + `media/`. The release recognizes the exact USA, Europe/Australia, and original 741 executables. Playable start to finish in maintainer tests. |
 | 🖥️ **PC** | 64-bit Windows 10/11 with a Direct3D 11 GPU |
 | 🚀 **Easiest way** | [RecompLauncher](https://recomplauncher.com/game/gabrielrecomp): pick your disc image and press Play — it checks the copy, prepares it and starts the game |
 
@@ -103,7 +103,7 @@ Options (all off = the original game): resolution 1x–4x of 640×480, wide scre
 | ⚡ | **6** | Direct3D 11 renderer for the NV2A executor — own swap chain, internal resolution scaling (`VH_SCALE`), fixed-function vertex stage on the GPU, native BC textures; 58–60 fps in fullscreen up to 4× on the test PC (CPU rasteriser: ~4) | ✅ Done |
 | 🐺 | **6b** | Audio (DirectSound/DSP: ambience and effects ✅, music plays, balance against the console not confirmed), controller mapping, saves (one data folder ✅) | 🟡 In progress |
 | 🎨 | **6c** | Renderer accuracy: register combiners on the GPU, 4 texture stages, cube maps, fog | ✅ Done |
-| 🏰 | **7** | Playable start-to-finish + extras: all 90 rooms of the Europe/Australia disc load ✅, full playthrough ⬜, native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
+| 🏰 | **7** | Playable start-to-finish + extras: all 90 rooms of the Europe/Australia disc load ✅, full playthrough ✅ (maintainer tests), native 16:9 experimental, resolution scaling ✅, high FPS ⬜ (the original is the default) | 🟡 In progress |
 | 📦 | **8** | Release pipeline: build-on-player-PC setup step ✅, installer window ✅, releases v0.1.0 to v0.1.3 and v0.2.0 ✅, RecompLauncher listing ✅ | 🟡 In progress |
 
 Detailed notes for every step live in [`context/`](./context/).
